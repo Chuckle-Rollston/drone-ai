@@ -110,3 +110,8 @@
 ## 2026-12-17 23:34 - check-in: camera-friendly teacher works, distillation queued
 - s1v (iteration ~710 of 1200): next gate inside the camera view 92% of the time at 45 deg tilt (was 71%), same lap time ~1.74 s. Success 90.9% on 1000 episodes mid-run.
 - Distillation at 96 px smoke-tested; s2a queued to start when s1v ends.
+
+## 2026-12-18 00:14 - check-in: teacher_vision 96.0%, student s2a -> s2b
+- checkpoints/teacher_vision.pt (s1v): 5000 fresh episodes: 96.0% success, 4.0% crash, lap avg 1.74 s. Keeps the gate in view 92% of the time.
+- Student s2a, iteration ~270, no teacher help: gate 1 in 54-59% of episodes, full success ~6%, improving. 3.5 s per iteration, ~18 GB, 40% memory free.
+- Its 6000-iteration schedule would finish too close to the deadline. s2b resumes at iteration 400 with 3800 iterations and 8 instead of 4 minibatches per epoch.

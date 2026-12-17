@@ -115,6 +115,7 @@ class PPOCfg:
 class PPO:
     def __init__(self, env, net, cfg):
         self.env, self.net, self.cfg, self.lr = env, net, cfg, cfg.lr
+        self.critic_only = False    # True while the critic catches up with a cloned policy
         self.opt = torch.optim.Adam(net.parameters(), lr=cfg.lr, eps=1e-5)
         self.obs, self.priv = env.observe()
 
@@ -167,7 +168,7 @@ class PPO:
                 vl = 0.5 * torch.max((v - rt).square(), (vc - rt).square()).mean()
                 ent = ls.sum()
                 bound = (mu.abs() - 1.0).clamp(min=0).square().sum(-1).mean()
-                loss = pl + c.vf_coef * vl - c.ent_coef * ent + c.bound_coef * bound
+                loss = c.vf_coef * vl if self.critic_only else pl + c.vf_coef * vl - c.ent_coef * ent + c.bound_coef * bound
                 self.opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(net.parameters(), c.max_grad)
@@ -178,6 +179,8 @@ class PPO:
                     kls += kl / c.minibatches
                     agg += torch.stack([pl, vl, kl, bound]) / (c.epochs * c.minibatches)
             k = kls.item()
+            if self.critic_only:
+                continue
             if k > 2 * c.target_kl:
                 self.lr = max(self.lr / 1.5, c.lr_min)
             elif k < 0.5 * c.target_kl:

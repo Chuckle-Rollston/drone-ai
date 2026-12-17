@@ -29,7 +29,7 @@ def evaluate(policy, episodes=100, difficulty=1.0, device="mps", seed=12345, env
         top = torch.where(end, info["top_speed"], top)
         reason = torch.where(end, info["reason"], reason)
         g1 |= end & (env.next_gate >= 1)
-        live &= ~done
+        live = live & ~done    # not in place: on CPU the recording holds this very tensor
         if t % 25 == 24 and not live.any():
             break
     ok = res["success"]

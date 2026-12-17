@@ -22,6 +22,7 @@ p.add_argument("--lr-decay-from", type=int, default=0, help="iteration from whic
 p.add_argument("--obst-enc", action="store_true", help="add the shared obstacle encoder")
 p.add_argument("--retry", type=float, default=0.0, help="probability of re-flying a failed layout")
 p.add_argument("--final-std", type=float, default=0.0, help="anneal the action std cap to this during lr decay")
+p.add_argument("--critic-warmup", type=int, default=0, help="iterations that train only the critic (use after behaviour cloning)")
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
@@ -75,6 +76,7 @@ for it in range(1, a.iters + 1):
             x = (it - a.lr_decay_from) / (a.iters - a.lr_decay_from)
             pcfg.max_log_std = (1 - x) * math.log(0.35) + x * math.log(a.final_std)
             pcfg.min_log_std = min(pcfg.min_log_std, pcfg.max_log_std - 0.3)
+    ppo.critic_only = it <= a.critic_warmup
     D = ppo.collect()
     m = ppo.update(D)
     s = env.pop_stats()

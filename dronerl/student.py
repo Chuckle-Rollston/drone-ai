@@ -1,12 +1,14 @@
 """Stage 2: camera + IMU student (CNN + GRU), distilled from the state-based teacher with DAgger."""
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from .render import Renderer, fpv_camera_pose
 
 IMG, HFOV, FRAME_EVERY = 96, 100.0, 2    # camera tilt comes from EnvCfg.cam_uptilt_deg. 96 px makes gate 1 ~10 px wide at the start; 50 Hz camera, 100 Hz policy
 VEC_DIM = 10                                           # gyro 3, accel 3, previous action 4
 AUX_DIM = 11                                           # gate centre (body) 3, gate normal (body) 3, velocity (body) 3, gravity z, passed gate 1
+MARK_DIM = 7 + 5                                       # optional extra targets: colour, then symbol or finish, of the next gate
 
 
 class Sensors:
@@ -57,16 +59,23 @@ def aux_targets(env):
     return torch.cat([b(c - s.pos) / 10, b(n), b(s.vel) / 10, R[:, 2, 2:3], (i >= 1).float()[:, None]], 1)
 
 
+
+def mark_targets(env):
+    """One-hot colour and symbol (4 = finish) of the gate to fly next, to be predicted from memory and image. (N, MARK_DIM)"""
+    i = torch.minimum(env.next_gate, env.goal - 1)
+    return torch.cat([F.one_hot(i % 7, 7), F.one_hot(torch.where(i == env.goal - 1, 4, i % 4), 5)], 1).float()
+
+
 class Student(nn.Module):
-    def __init__(self, hidden=256):
+    def __init__(self, hidden=256, aux=AUX_DIM):
         super().__init__()
-        self.hp = dict(hidden=hidden)
+        self.hp = dict(hidden=hidden, aux=aux)
         c = lambda i, o, k=3: [nn.Conv2d(i, o, k, 2, k // 2), nn.ELU()]
         self.cnn = nn.Sequential(*c(3, 32, 5), *c(32, 64), *c(64, 96), *c(96, 128), nn.Flatten(), nn.Linear(128 * (IMG // 16) ** 2, 256), nn.ELU())
         self.vec = nn.Sequential(nn.Linear(VEC_DIM, 64), nn.ELU())
         self.gru = nn.GRUCell(256 + 64, hidden)
         self.head = nn.Sequential(nn.Linear(hidden + 64, 256), nn.ELU(), nn.Linear(256, 4))
-        self.aux = nn.Sequential(nn.Linear(hidden, 128), nn.ELU(), nn.Linear(128, AUX_DIM))
+        self.aux = nn.Sequential(nn.Linear(hidden, 128), nn.ELU(), nn.Linear(128, aux))
 
     def encode(self, img):
         return self.cnn(img.permute(0, 3, 1, 2).float() / 127.5 - 1)

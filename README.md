@@ -22,6 +22,18 @@ uv pip install --python .venv/bin/python -r requirements.txt
 `evaluate.py`, `replay.py` and `robustness.py` accept teacher and student checkpoints alike.
 **Success** means both gates in order and direction, then slowing below 3 m/s above 0.5 m without a crash. Lap time is start to gate 2.
 
+## Make your own courses
+```
+.venv/bin/python scripts/make_courses.py                                    # slalom zigzag oval spiral hairpins stairs sprint -> media/courses
+.venv/bin/python scripts/make_courses.py oval --gates 10 --leg 14 --obstacles 1 --variants 5 --out my_courses
+.venv/bin/python scripts/evaluate.py checkpoints/teacher.pt --course media/courses/oval.json
+.venv/bin/python scripts/replay.py checkpoints/teacher.pt --course media/courses/oval.json --out media/oval
+```
+A course is a small JSON file (format in `dronerl/courses.py`) plus a top view; illegal courses are refused with the reason.
+Their gates run through the rainbow with circles, triangles and squares on a sign above the frame, and the finish is chequered
+(`--marks` does the same on random long courses). The sign is paint only, nothing collides with it. State policies such as the teacher never see the marks;
+only a camera student could learn from them, and none has been trained on them yet (`distill.py --long --marks`).
+
 ## Train
 ```
 # from scratch: curriculum from an empty course to all obstacles and full randomisation
@@ -51,6 +63,7 @@ Warning: in every test so far the last step made the clone worse, with or withou
 |---|---|
 | `dronerl/physics.py` | vectorised quad dynamics, motors, battery, rate controller, latency, IMU, wind |
 | `dronerl/course.py` | random layouts, strict gate checks, swept collisions |
+| `dronerl/track.py`, `courses.py` | courses with 3+ gates: random ones, and shapes, rule check and files |
 | `dronerl/env.py` | observations, rewards, episodes, curriculum hooks |
 | `dronerl/ppo.py` | PPO, asymmetric critic, obstacle encoder |
 | `dronerl/render.py`, `video.py` | batched ray-cast camera, replay videos |

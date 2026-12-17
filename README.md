@@ -1,0 +1,58 @@
+# Drone gate racing with RL
+
+A neural policy flies a simulated 5-inch FPV quad through gate 1, past obstacles and through gate 2 as fast as it can.
+Simulator, learner and renderer are one small PyTorch codebase that runs on Apple GPUs (MPS); CUDA and CPU should work, CUDA is untested.
+
+Results, reward hacks found and limits are in [REPORT.md](REPORT.md). The running diary is [LOG.md](LOG.md).
+
+## Install
+```
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/python -m pytest -q tests
+```
+
+## Evaluate and watch
+```
+.venv/bin/python scripts/evaluate.py checkpoints/teacher.pt                 # 100 random episodes: success, lap time, crash rate
+.venv/bin/python scripts/evaluate.py checkpoints/teacher.pt --episodes 5000 --seed 3
+.venv/bin/python scripts/replay.py checkpoints/teacher.pt --out media/run --pick median --gif    # best | median | fail
+.venv/bin/python scripts/robustness.py checkpoints/teacher.pt               # latency, mass, drag... beyond training
+```
+`evaluate.py`, `replay.py` and `robustness.py` accept teacher and student checkpoints alike.
+**Success** means both gates in order and direction, then slowing below 3 m/s above 0.5 m without a crash. Lap time is start to gate 2.
+
+## Train
+```
+# from scratch: curriculum from an empty course to all obstacles and full randomisation
+.venv/bin/python scripts/train.py --name my_run --iters 6000 --obst-enc --retry 0.5 --set gamma=0.998 r_crash=30
+# consolidate: decay learning rate and noise (this step gave the largest gain)
+.venv/bin/python scripts/train.py --name my_run2 --iters 1500 --resume runs/my_run/last.pt --lr-decay-from 1 --final-std 0.1 \
+    --obst-enc --retry 0.5 --set gamma=0.998 r_crash=30 ent_coef=0
+# keep the next gate in the camera view (teacher for the vision student)
+.venv/bin/python scripts/train.py --name my_vis --iters 1200 --resume runs/my_run2/best.pt --lr-decay-from 200 --final-std 0.1 \
+    --obst-enc --retry 0.5 --set gamma=0.998 r_crash=30 ent_coef=0 k_view=0.15
+# camera + IMU student
+.venv/bin/python scripts/distill.py --name my_student --teacher runs/my_vis/best.pt
+```
+The shipped teacher came from a chain of resumed runs (LOG.md), not from exactly these commands; the first command as written has not been run end to end.
+Each run writes `metrics.jsonl`, `best.pt`, `last.pt` and a copy of its source to `runs/<name>/`. Start long runs with `nohup ... &`.
+
+## Human demonstrations (optional)
+```
+.venv/bin/python -m dronerl.demos flight.csv course.json out.npz --source human   # format documented in dronerl/demos.py
+.venv/bin/python scripts/bc.py demos_folder --name bc1
+.venv/bin/python scripts/train.py --name bc1_rl --resume runs/bc1/bc.pt --critic-warmup 30
+```
+
+## Layout
+| Path | What |
+|---|---|
+| `dronerl/physics.py` | vectorised quad dynamics, motors, battery, rate controller, latency, IMU, wind |
+| `dronerl/course.py` | random layouts, strict gate checks, swept collisions |
+| `dronerl/env.py` | observations, rewards, episodes, curriculum hooks |
+| `dronerl/ppo.py` | PPO, asymmetric critic, obstacle encoder |
+| `dronerl/render.py`, `video.py` | batched ray-cast camera, replay videos |
+| `dronerl/student.py` | camera + IMU student |
+| `dronerl/demos.py` | demonstration format and import |
+| `docs/DESIGN.md` | conventions and module contracts |

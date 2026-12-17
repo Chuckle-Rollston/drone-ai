@@ -1,0 +1,21 @@
+{
+ "episodes": 2000,
+ "difficulty": 1.0,
+ "success_rate": 0.791,
+ "crash_rate": 0.2065,
+ "miss_rate": 0.0025,
+ "timeout_rate": 0.0,
+ "gate1_rate": 0.917,
+ "avg_lap_s": 1.7228572368621826,
+ "best_lap_s": 1.2799999713897705,
+ "avg_top_speed": 21.029523849487305,
+ "max_top_speed": 27.810985565185547,
+ "fail_reasons": {
+  "1": 205,
+  "2": 116,
+  "3": 83,
+  "4": 4,
+  "5": 5,
+  "6": 5
+ }
+}

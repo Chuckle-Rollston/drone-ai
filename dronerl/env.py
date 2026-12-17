@@ -25,6 +25,8 @@ class EnvCfg:
     k_brake: float = 0.3           # after gate 2 only: reward per m/s of speed shed (potential-based)
     r_time: float = 0.01           # per step, max total 10
     r_crash: float = 20.0          # also used for a miss; exceeds every running cost of a full-length noisy episode
+    crash_ramp: float = 0.3        # curriculum difficulty at which r_crash reaches full size (a quarter of it at 0);
+                                   # a full penalty from the start taught the policy to hover in front of gate 1
     k_smooth: float = 0.004        # * |a_t - a_{t-1}|^2
     k_rate: float = 0.0002         # * |omega|^2
     k_view: float = 0.01           # penalty when the target leaves the camera axis (needed by the vision student)
@@ -50,6 +52,7 @@ class RaceEnv:
         self.auto_reset = auto_reset
         n, d = num_envs, self.device
         self.max_difficulty = 0.0      # curriculum, set by the trainer
+        self.crash_scale = 1.0         # set by set_curriculum
         self.fixed_difficulty = None   # evaluation: every env at this level
         self.next_gate = torch.zeros(n, dtype=torch.long, device=d)
         self.steps = torch.zeros(n, dtype=torch.long, device=d)
@@ -67,6 +70,10 @@ class RaceEnv:
         self.reset_mask(torch.ones(n, dtype=torch.bool, device=d))
         obs, priv = self.observe()
         self.obs_dim, self.priv_dim, self.act_dim = obs.shape[1], priv.shape[1], 4
+
+    def set_curriculum(self, difficulty):
+        self.max_difficulty = difficulty
+        self.crash_scale = 0.25 + 0.75 * min(1.0, difficulty / max(self.cfg.crash_ramp, 1e-6))
 
     def _rand(self, *shape):
         return torch.rand(*shape, device=self.device, generator=self.gen)
@@ -170,7 +177,7 @@ class RaceEnv:
         cosv = (axis * d1).sum(1) / dist.clamp(min=0.3)
         off_axis = (1 - cosv).clamp(0, 1) * (self.next_gate < 2).float()
         rew = (progress + c.r_gate * passed.float() + c.r_finish * success.float()
-               - c.r_time - c.r_crash * fail.float()
+               - c.r_time - c.r_crash * self.crash_scale * fail.float()
                - c.k_smooth * (a - self.hist[:, 0]).square().sum(1)
                - c.k_rate * s.omega.square().sum(1) - c.k_view * off_axis)
         rew = torch.where(torch.isfinite(rew), rew, torch.full_like(rew, -c.r_crash))   # a diverged state counts as a crash

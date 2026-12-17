@@ -75,7 +75,7 @@ class PPOCfg:
     lr_min: float = 1e-5
     lr_max: float = 1e-3
     target_kl: float = 0.01
-    ent_coef: float = 0.003
+    ent_coef: float = 0.005
     vf_coef: float = 1.0
     bound_coef: float = 0.01
     max_grad: float = 1.0

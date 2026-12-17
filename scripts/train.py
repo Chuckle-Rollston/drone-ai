@@ -37,7 +37,7 @@ shutil.copytree(os.path.join(root, "dronerl"), os.path.join(out, "src"), dirs_ex
 git = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=root, capture_output=True, text=True).stdout.strip()
 print("commit", git, "args", vars(a), flush=True)
 env = RaceEnv(a.envs, a.device, ecfg, seed=a.seed)
-env.max_difficulty = a.start_difficulty
+env.set_curriculum(a.start_difficulty)
 net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item(), raw_from=env.raw_from).to(a.device)
 best, it0 = -1e9, 0
 ppo = PPO(env, net, pcfg)
@@ -47,7 +47,7 @@ if a.resume:
     if "opt" in ck:
         ppo.opt.load_state_dict(ck["opt"])
         ppo.lr = ck["lr"]
-    env.max_difficulty = max(a.start_difficulty, ck.get("difficulty", 0.0))
+    env.set_curriculum(max(a.start_difficulty, ck.get("difficulty", 0.0)))
 env.reset_mask(torch.ones(a.envs, dtype=torch.bool, device=env.device))
 ppo.obs, ppo.priv = env.observe()
 
@@ -68,7 +68,7 @@ for it in range(1, a.iters + 1):
     if s["episodes"] > 200:
         ema = s["hard_success"] if ema is None else 0.9 * ema + 0.1 * s["hard_success"]
         if ema > a.up and env.max_difficulty < 1:
-            env.max_difficulty = min(1.0, env.max_difficulty + 0.02)
+            env.set_curriculum(min(1.0, env.max_difficulty + 0.02))
             ema -= 0.02    # brief pause so the new level is actually measured
     rss = psutil.Process().memory_info().rss / 1e9
     gpu = torch.mps.driver_allocated_memory() / 1e9 if a.device == "mps" else 0.0

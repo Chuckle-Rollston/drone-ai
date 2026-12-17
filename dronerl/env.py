@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import torch
 
 from .course import Course, CourseCfg
+from . import path
 from .mathutils import quat_from_euler, quat_to_mat
 from .physics import QuadParams, QuadSim
 from .track import Track, TrackCfg
@@ -37,6 +38,8 @@ class EnvCfg:
     k_view: float = 0.01           # penalty when the target leaves the camera axis (needed by the vision student)
     cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
     view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
+    k_path: float = 0.0            # per metre flown beyond the shortest path through the openings (dronerl/path.py) up to the
+                                   # last gate; > 0 also measures progress along that path, not to gate centres. See _path_reward
     # disturbances at randomize = 1
     push_prob: float = 0.004       # per step
     push_dv: float = 1.5           # m/s
@@ -73,6 +76,9 @@ class RaceEnv:
         self.lap = torch.zeros(n, device=d)
         self.ret = torch.zeros(n, device=d)
         self.top_speed = torch.zeros(n, device=d)
+        self.flown = torch.zeros(n, device=d)          # metres from the start to the last gate
+        self.line0 = self.line = torch.zeros(*self.course.state.gate_yaw.shape, 2, device=d)   # shortest path: from the start, from here
+        self.to_go = torch.zeros(n, device=d)          # its length from here
         self.stats = torch.zeros(len(STAT_NAMES), device=d)
         g = self.course.cfg.gate_half
         self.corners = torch.tensor([[0, g, g], [0, -g, g], [0, -g, -g], [0, g, -g]], device=d)
@@ -93,6 +99,8 @@ class RaceEnv:
         k = self.cfg.bank_size
         u = self._rand(k)
         self.course.build_bank(torch.where(self._rand(k) < 0.5, torch.ones_like(u), u) * self.max_difficulty)
+        if self.cfg.k_path > 0:
+            self.bank_line = path.course_line(self.course, self.course.bank)[0]
 
     def _rand(self, *shape):
         return torch.rand(*shape, device=self.device, generator=self.gen)
@@ -111,6 +119,7 @@ class RaceEnv:
             again = mask & failed & (self._rand(n) < self.retry_prob)   # keep layout and level, redraw everything else
         self.retry = torch.where(mask, again, self.retry)
         self.level = torch.where(mask & ~again, lvl, self.level)
+        pick = getattr(self.course, "pick_idx", None)
         self.course.reset(mask & ~again, self.level)
         st = self.course.state
         self.goal = self.course.goal()
@@ -129,6 +138,23 @@ class RaceEnv:
         self.lap = torch.where(mask, zf, self.lap)
         self.ret = torch.where(mask, zf, self.ret)
         self.top_speed = torch.where(mask, zf, self.top_speed)
+        self.flown = torch.where(mask, zf, self.flown)
+        if self.cfg.k_path > 0:
+            new = path.course_line(self.course)[0] if pick is None else self.bank_line[pick]
+            self.line0 = torch.where((mask & ~again)[:, None, None], new, self.line0)
+            self.line = torch.where(mask[:, None, None], self.line0, self.line)
+            self.to_go = torch.where(mask, path.length(self.line, st.start_pos, st.gate_pos, st.gate_yaw, self.next_gate, self.goal), self.to_go)
+
+    def _path_reward(self, ds):
+        """Progress is the drop in to_go, the length of the shortest remaining path, and k_path charges the metres flown without
+        such a drop. Both telescope: a finished course pays k_path * (shortest - flown) whatever happens on the way. Flying along
+        the shortest path costs nothing, so there is nothing to gain from hovering or from ending the flight early."""
+        c, st = self.cfg, self.course.state
+        a = (self.sim.pos, st.gate_pos, st.gate_yaw, self.next_gate, self.goal)
+        self.line = path.relax(self.line, *a, self.course.cfg.gate_half - self.course.cfg.drone_radius)
+        left = path.length(self.line, *a)
+        drop, self.to_go = self.to_go - left, left
+        return c.k_progress * drop + c.k_path * (drop - ds)
 
     def _targets(self):
         """Centres (N,G+2,3) and yaws (N,G+2): the gates in order, then two virtual points straight beyond the last one."""
@@ -202,7 +228,7 @@ class RaceEnv:
         s.step(a)
         out = self.course.check(s.last_path, self.next_gate)
         passed, missed, crashed = out["passed"], out["missed"], out["crashed"]
-        tpos, _ = self._targets()
+        tpos, tyaw = self._targets()
         tgt = torch.gather(tpos, 1, self.next_gate[:, None, None].expand(-1, 1, 3))[:, 0]
         d1 = (tgt - s.pos)
         dist = d1.norm(dim=1)
@@ -213,7 +239,15 @@ class RaceEnv:
         progress = torch.where(recovering, c.k_brake * (prev_speed - speed), c.k_progress * progress)
         done2 = passed & (self.next_gate == self.goal - 1)
         self.lap = torch.where(done2, self.steps * c.dt, self.lap)
+        ds = (s.pos - prev).norm(dim=1)            # on the last step only up to the plane of the last gate
+        yaw = tyaw.gather(1, self.next_gate[:, None])
+        ahead = lambda v: (v[:, :2] * torch.cat((yaw.cos(), yaw.sin()), 1)).sum(1)
+        over = ahead(s.pos - tgt) / ahead(s.pos - prev).clamp(min=1e-6)
+        ds = torch.where(done2, ds * (1 - over.clamp(0, 1)), ds) * ~recovering
+        self.flown = self.flown + ds
         self.next_gate = self.next_gate + passed.long()
+        if c.k_path > 0:
+            progress = torch.where(recovering, progress, self._path_reward(ds))
         self.since_g2 = self.since_g2 + (self.next_gate == self.goal).long()
         fail = crashed | missed
         success = (self.since_g2 >= c.finish_steps) & (speed < c.finish_speed) & (s.pos[:, 2] > c.finish_alt) & ~fail
@@ -240,7 +274,7 @@ class RaceEnv:
             (success.float() * self.lap).sum(), (f * self.ret).sum(), (f * self.steps).sum(), (f * self.top_speed).sum(),
             hard.sum(), (hard * success).sum(), (f * self.next_gate).sum(), (f * self.goal).sum()])
         info = dict(success=success, crashed=crashed, missed=missed & ~crashed, timeout=timeout, passed=passed,
-                    lap=self.lap, gates=self.next_gate, goal=self.goal, reason=out["reason"], steps=self.steps, top_speed=self.top_speed)
+                    lap=self.lap, gates=self.next_gate, goal=self.goal, reason=out["reason"], steps=self.steps, top_speed=self.top_speed, flown=self.flown)
         if self.auto_reset:
             self.ticks += 1
             if self.long and self.course.bank is not None and self.ticks % c.bank_steps == 0:

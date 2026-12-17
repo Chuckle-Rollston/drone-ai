@@ -26,6 +26,8 @@ print(f"episodes       {r['episodes']} (difficulty {r['difficulty']}, seed {a.se
 for k in ("success_rate", "crash_rate", "miss_rate", "timeout_rate", "gate1_rate"):
     print(f"{k:14s} {pct(r[k])}")
 print("lap time       " + (f"avg {r['avg_lap_s']:.2f} s, best {r['best_lap_s']:.2f} s (start to last gate, successful episodes)" if r["avg_lap_s"] else "n/a"))
+if r["path_ratio"]:
+    print(f"path length    {r['path_m']:.1f} m, {r['path_ratio']:.3f} x the shortest path through the openings (obstacles ignored, successful episodes)")
 if "gates_avg" in r:
     print(f"gates          {r['gates_passed_avg']:.1f} of {r['gates_avg']:.1f} passed on average, {pct(r['gate_pass_rate'])} chance per gate" + (f", {r['s_per_gate']:.2f} s per gate" if r["s_per_gate"] else ""))
     print("by length      " + ", ".join(f"{k} gates {pct(v)}" for k, v in r["success_by_gates"].items()))

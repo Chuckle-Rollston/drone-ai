@@ -119,6 +119,8 @@ for it in range(1, a.iters + 1):
         save(os.path.join(out, "last.pt"), it=it)
         e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=ccfg)    # reported results use other seeds
         score = e["success_rate"] - 0.05 * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
+        if ecfg.k_path > 0:
+            score -= (e["path_ratio"] or 2) - 1    # a path 1% longer than the shortest is worth one point of success
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:
             best = score

@@ -17,6 +17,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python scripts/evaluate.py checkpoints/teacher.pt                 # 100 random episodes: success, lap time, crash rate
 .venv/bin/python scripts/evaluate.py checkpoints/teacher.pt --episodes 5000 --seed 3
 .venv/bin/python scripts/replay.py checkpoints/teacher.pt --out media/run --pick median --gif    # best | median | fail
+.venv/bin/python scripts/compare_paths.py a.pt b.pt --gates 3 6 12              # flown path / shortest path, on the same layouts
 .venv/bin/python scripts/robustness.py checkpoints/teacher.pt               # latency, mass, drag... beyond training
 ```
 `evaluate.py`, `replay.py` and `robustness.py` accept teacher and student checkpoints alike.
@@ -52,6 +53,7 @@ Warning: in every test so far the last step made the clone worse, with or withou
 | `dronerl/physics.py` | vectorised quad dynamics, motors, battery, rate controller, latency, IMU, wind |
 | `dronerl/course.py` | random layouts, strict gate checks, swept collisions |
 | `dronerl/env.py` | observations, rewards, episodes, curriculum hooks |
+| `dronerl/path.py` | shortest path through the gate openings; basis of the path-length reward, `--set k_path=3` (off by default) |
 | `dronerl/ppo.py` | PPO, asymmetric critic, obstacle encoder |
 | `dronerl/render.py`, `video.py` | batched ray-cast camera, replay videos |
 | `dronerl/student.py` | camera + IMU student |

@@ -123,7 +123,7 @@ class RaceEnv:
         clear = (oo[..., 3:4] / 5).clamp(-2, 2)
         cen = wb(ctr - s.pos[:, None]) / 10
         obst = (torch.cat([near, clear, cen, ext], -1) * on[..., None]).reshape(self.n, -1)
-        w_nom = s.params.motor_max_speed if hasattr(s.params, "motor_max_speed") else 3000.0
+        w_nom = s.params.w_max
         obs = torch.cat([
             s.pos / 10, vel, R.reshape(self.n, 9), s.omega / 10, s.motor / w_nom,
             self.hist.reshape(self.n, -1), corners,

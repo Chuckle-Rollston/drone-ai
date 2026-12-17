@@ -145,3 +145,8 @@
 - Critic warm-up tested on the behaviour clone (2048 envs, CPU, 60 warm-up iterations): 62.8% falls to 26.8% (default settings) and 7.4% (gentle settings) once the actor trains. So an untrained critic was not the (only) cause.
 - Mistake: first launch of that test failed on zsh word splitting, rerun under bash.
 - Next: evaluate s2c on fresh seeds, finish the report.
+
+## 2026-12-18 05:27 - s2c finished: no measurable gain, final state
+- s2c best, same 4000 layouts as s2b (seeds 11, 12): 79.8% and 78.5%, mean 79.1% vs 78.6%. Within chance (about +-1.8 points). The student has levelled off at ~79%.
+- Decision: keep s2b as checkpoints/student.pt, since its replays and robustness sweep are already done.
+- All 155 tests pass. REPORT.md finished. Nothing left running.

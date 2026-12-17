@@ -10,9 +10,9 @@ Tests used fresh random layouts at full difficulty, with all physics randomisati
 |---|---|---|---|---|---|---|
 | `checkpoints/teacher.pt` | exact state, obstacle positions | **96.0%** | 4.0% | 1.73 s | 1.25 s | 10,000 |
 | `checkpoints/teacher_vision.pt` | same; trained to keep the gate in view | **96.0%** | 4.0% | 1.74 s | | 5,000 |
-| `checkpoints/student.pt` | 96 px camera, gyro, accelerometer, own past actions | **@STU@** | @CR@ | @LAP@ | @BEST@ | 4,000 |
+| `checkpoints/student.pt` | 96 px camera, gyro, accelerometer, own past actions | **78.6%** | 21.2% | 1.72 s | 1.28 s | 4,000 |
 
-The requested 100-episode evaluation (seed 1) gives 98 / 98 / @S100@% for the three. With 100 episodes these move by several points between seeds, so use the table.
+The requested 100-episode evaluation (seed 1) gives 98 / 98 / 82% for the three. With 100 episodes these move by several points between seeds, so use the table.
 
 - **Success** means both gates in order and in the right direction, then slowing below 3 m/s above 0.5 m without a crash.
 - **Lap time** is from the start to gate 2, over successful episodes. Top speeds reach 29 m/s.
@@ -21,14 +21,14 @@ The requested 100-episode evaluation (seed 1) gives 98 / 98 / @S100@% for the th
 ## What works
 - **Full pipeline on the Mac:** physics, course, camera, learner, evaluation and replay all run on the M4 Max GPU. The teacher trains at about 270,000 steps per second (125,000 with the obstacle encoder). Memory stayed below about 18 GB.
 - **Teacher robustness:** success stays above 90% with 50 ms latency, 50 ms motor lag, 15% extra mass, 15% more or less thrust, or 30% weaker rate control.
-- **Camera-only flight:** the student gets no position, velocity or map. It reaches 93.9% at half difficulty (earlier checkpoint, 1,000 episodes).
+- **Camera-only flight:** the student gets no position, velocity or map. It reaches 93.9% at half difficulty (1,000 episodes).
 - **Tests:** 155 automated tests cover physics, course, renderer, environment and demonstrations.
 
 ## What doesn't work yet
-- **The student crashes in about one flight in five.** Roughly half its failures are gate-frame hits, the rest mostly obstacles.
+- **The student crashes in about one flight in five.** Roughly half its failures are gate-frame hits, the rest mostly obstacles. It has levelled off: another 1,200 iterations gave 79.1% against 78.6% on the same 4,000 layouts, within chance, so I kept the earlier checkpoint.
 - **Both policies rely on the drag model**, the student heavily:
 
-| Change (not seen in training) | Teacher | Student* |
+| Change (not seen in training) | Teacher | Student |
 |---|---|---|
 | none | 96–97% | 78–79% |
 | half the drag | 87% | 45% |
@@ -37,7 +37,7 @@ The requested 100-episode evaluation (seed 1) gives 98 / 98 / @S100@% for the th
 | 50 ms latency | 91% | 59% |
 | mass +30% | 86% | 63% |
 
-  *Measured on the checkpoint before the last consolidation run (78.6%). 1,000 episodes per cell for "half the drag", 2,000 for the others.
+  1,000 episodes per cell for "half the drag", 2,000 for the others.
 
 - **Fine-tuning from demonstrations makes things worse.** Cloning 300 synthetic flights gives 57–63%. Every PPO fine-tune then reduced it, ending at 4–33%. I suspected an untrained critic, but training the critic first did not help (final 27% and 7%). Small batches may be part of it: these were short CPU runs, and the RL-trained teacher also lost ground in the same setup. The cause is not established. No human flight log has been tried.
 - **The last 4% of teacher failures** cluster on particular layouts. I did not establish whether some of those are impossible to fly.
@@ -86,7 +86,7 @@ I viewed frames from best, median and failed replays. Flight looked physical, wi
 ## Next steps toward hardware
 1. **Measure your drone:** mass, thrust curve, motor lag, end-to-end latency and especially drag. Put these in `QuadParams`.
 2. **Widen drag randomisation** (currently ±30%) and retrain both stages. This is the clearest weakness found.
-3. **Improve the student:** train longer, then fine-tune it with RL from the camera. Copying alone cannot teach it to slow down when it is unsure.
+3. **Improve the student:** more of the same training no longer helps. Try RL fine-tuning from the camera, higher resolution or a longer memory. Copying alone cannot teach it to slow down when it is unsure.
 4. **Close the image gap:** use your camera's calibration, add blur, exposure changes and real textures, or feed the student a gate detector's output.
 5. **Time the student on the Jetson.** It has not been run there; it must hold 100 Hz within the latency budget.
 6. **Build up slowly:** replay real logs through the simulator, test with the real flight controller in the loop, then fly with a thrust limit, a soft gate, a net and a kill switch.

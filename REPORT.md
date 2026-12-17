@@ -18,6 +18,27 @@ The requested 100-episode evaluation (seed 1) gives 98 / 98 / 82% for the three.
 - **Lap time** is from the start to gate 2, over successful episodes. Top speeds reach 29 m/s.
 - **Videos:** `media/teacher_best.mp4`, `media/student_best.mp4` (also `.gif`), `media/student_median.mp4`, `media/student_fail.mp4`.
 
+## Long courses (3 or more gates)
+Branch `long-courses`. Random courses of 3–12 gates, turns of 10–70°, gates 1.2–4 m high, about three obstacles per leg, full randomisation.
+The policy sees the next two gates and the obstacles of the current and next leg in the original observation format, so every
+two-gate checkpoint runs on these courses unchanged.
+
+`checkpoints/teacher_long.pt` is `teacher_vision.pt` fine-tuned for 2,500 PPO iterations (run l1a, about 2.3 h). Without that fine-tune, `teacher_vision.pt` manages 2%.
+
+| Courses (full difficulty) | Success | Gates passed | Time per gate | Episodes |
+|---|---|---|---|---|
+| random 3–12 gates | **86.9%** | 98.1% | 0.88 s | 4,000 (seeds 11, 12) |
+| 3 gates | 94–98% | | | (part of the above) |
+| 6 gates | 91% | | | |
+| 12 gates | 75–79% | | | |
+| exactly 12 gates | 79.7% | 98.1% | 0.90 s | 1,000 |
+| exactly 12 gates, no obstacles or randomisation | 100% | | | 1,000 |
+| exactly 24 gates (twice the training maximum) | 60.5% | 97.9% | 0.93 s | 1,000 |
+
+Failures are crashes, mostly into gate frames; there are no timeouts. Success falls with length roughly as the per-gate pass rate to the power of the number of gates.
+On 24-gate courses the easier setting scores lower (55.7%). To fit that many gates in the arena, the generator forces 70° turns everywhere, and without obstacles the drone flies faster (0.71 s per gate).
+Videos: `media/3plus_gates/`.
+
 ## What works
 - **Full pipeline on the Mac:** physics, course, camera, learner, evaluation and replay all run on the M4 Max GPU. The teacher trains at about 270,000 steps per second (125,000 with the obstacle encoder). Memory stayed below about 18 GB.
 - **Teacher robustness:** success stays above 90% with 50 ms latency, 50 ms motor lag, 15% extra mass, 15% more or less thrust, or 30% weaker rate control.

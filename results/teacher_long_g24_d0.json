@@ -1,0 +1,25 @@
+{
+ "episodes": 1000,
+ "difficulty": 0.0,
+ "success_rate": 0.557,
+ "crash_rate": 0.439,
+ "miss_rate": 0.004,
+ "timeout_rate": 0.0,
+ "gate1_rate": 0.951,
+ "avg_lap_s": 16.984756469726562,
+ "best_lap_s": 14.920000076293945,
+ "avg_top_speed": 26.1496524810791,
+ "max_top_speed": 28.462251663208008,
+ "fail_reasons": {
+  "1": 433,
+  "4": 6,
+  "6": 4
+ },
+ "gates_avg": 24.0,
+ "gates_passed_avg": 16.280000686645508,
+ "gate_pass_rate": 0.9735095377623633,
+ "s_per_gate": 0.7076982259750366,
+ "success_by_gates": {
+  "24": 0.557
+ }
+}

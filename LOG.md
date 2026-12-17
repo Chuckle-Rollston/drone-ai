@@ -158,3 +158,13 @@
 - Independent review: no loopholes, collision shortcut matches brute force. Fixed for later runs: biased curriculum statistic after a step up, critic warm-up at the resumed minimum learning rate.
 - Monitoring mistake: a watcher followed the launching shell instead of the training process and reported early. Training was never interrupted.
 - media/3plus_gates made from iteration 200 of l1a with scripts/make_long_media.py; to be remade when l1a ends.
+
+## 2026-12-18 10:25 - l1a finished: 87% on 3-12 gate courses
+- l1a ended at 09:57 after 2500 iterations. Last eval (training seed 777) was its best: 85.8%; best.pt and last.pt are the same weights.
+- Fresh seeds, full difficulty, random 3-12 gate courses, 2000 episodes each: seed 11 87.8%, seed 12 86.0% (crash 12-14%, timeouts 0). Each gate is passed 98% of the time, 0.88 s per gate.
+- By course length (both seeds): 3 gates 94-98%, 6 gates 91%, 9 gates 83-87%, 12 gates 75-79%. Fixed 12 gates (1000 episodes, seed 13): 100% easy, 79.7% hard.
+- 24 gates (twice the training maximum): 60.5% hard, 55.7% easy. Easy is lower because on courses this long the generator forces 70 deg turns everywhere to fit the arena, and the drone flies faster without obstacles (0.71 s per gate); 433 of 443 failures are gate-frame hits. 0.974^24 = 53%, so it is per-gate error adding up, not a single failure mode.
+- The noise dependence seen at iteration 1300 (mean policy 52% vs noisy 66%) went away once the noise and learning rate decayed, as expected.
+- Saved as checkpoints/teacher_long.pt; results in results/teacher_long_*.json.
+- The shortest-path comparison (worktree agent-a0be78ec7def1a8a4) started from this checkpoint at 09:57 and runs until about 15:00.
+- media/3plus_gates remade from teacher_long.pt (26 min alongside the path run): now every setting has a success video, including 12 and 24 gates hard (82% and 59% of 100 sampled courses). Frames checked.

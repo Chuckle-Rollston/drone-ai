@@ -4,7 +4,7 @@ import torch.nn as nn
 
 from .render import Renderer, fpv_camera_pose
 
-IMG, HFOV, UPTILT, FRAME_EVERY = 96, 100.0, 25.0, 2    # 96x96 px (gate 1 is ~10 px wide from the start), 50 Hz camera on a 100 Hz policy
+IMG, HFOV, FRAME_EVERY = 96, 100.0, 2    # camera tilt comes from EnvCfg.cam_uptilt_deg;   # 96x96 px (gate 1 is ~10 px wide from the start), 50 Hz camera on a 100 Hz policy
 VEC_DIM = 10                                           # gyro 3, accel 3, previous action 4
 AUX_DIM = 11                                           # gate centre (body) 3, gate normal (body) 3, velocity (body) 3, gravity z, passed gate 1
 
@@ -19,7 +19,7 @@ class Sensors:
 
     def _shoot(self):
         s = self.env.sim
-        p, q = fpv_camera_pose(s.pos, s.quat, UPTILT, offset=(0.05, 0.0, 0.03))
+        p, q = fpv_camera_pose(s.pos, s.quat, self.env.cfg.cam_uptilt_deg, offset=(0.05, 0.0, 0.03))
         return self.r.render(self.env.course.state, p, q)[0]
 
     def reset_all(self):

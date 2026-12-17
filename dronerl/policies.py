@@ -12,6 +12,14 @@ def load_teacher(path, device):
     return net, ck
 
 
+def load_policy(path, device):
+    """Teacher or student, whichever the checkpoint holds."""
+    if torch.load(path, map_location="cpu", weights_only=False).get("kind") == "student":
+        from .student import student_policy
+        return student_policy(path, device)
+    return teacher_policy(path, device)
+
+
 def teacher_policy(path, device):
     net, _ = load_teacher(path, device)
     return lambda env, obs: net.act_mean(obs)

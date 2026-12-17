@@ -6,7 +6,7 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from dronerl.evaluate import evaluate
-from dronerl.policies import teacher_policy
+from dronerl.policies import load_policy
 
 p = argparse.ArgumentParser()
 p.add_argument("checkpoint")
@@ -16,7 +16,7 @@ p.add_argument("--seed", type=int, default=12345)
 p.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
 p.add_argument("--json", default=None)
 a = p.parse_args()
-r = evaluate(teacher_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed)
+r = evaluate(load_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed)
 pct = lambda x: f"{100 * x:.1f}%"
 print(f"episodes       {r['episodes']} (difficulty {r['difficulty']}, seed {a.seed})")
 for k in ("success_rate", "crash_rate", "miss_rate", "timeout_rate", "gate1_rate"):

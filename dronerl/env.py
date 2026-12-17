@@ -30,7 +30,8 @@ class EnvCfg:
     k_smooth: float = 0.015        # * |a_t - a_{t-1}|^2
     k_rate: float = 0.0002         # * |omega|^2
     k_view: float = 0.01           # penalty when the target leaves the camera axis (needed by the vision student)
-    cam_uptilt_deg: float = 25.0
+    cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
+    view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
     # disturbances at randomize = 1
     push_prob: float = 0.004       # per step
     push_dv: float = 1.5           # m/s
@@ -68,6 +69,7 @@ class RaceEnv:
         g = self.course.cfg.gate_half
         self.corners = torch.tensor([[0, g, g], [0, -g, g], [0, -g, -g], [0, g, -g]], device=d)
         up = torch.deg2rad(torch.tensor(self.cfg.cam_uptilt_deg))
+        self.cos_free = float(torch.cos(torch.deg2rad(torch.tensor(self.cfg.view_free_deg))))
         self.cam_axis = torch.tensor([torch.cos(up), 0.0, torch.sin(up)], device=d)
         self.reset_mask(torch.ones(n, dtype=torch.bool, device=d))
         obs, priv = self.observe()
@@ -181,7 +183,7 @@ class RaceEnv:
         R = quat_to_mat(s.quat)
         axis = torch.matmul(R, self.cam_axis)
         cosv = (axis * d1).sum(1) / dist.clamp(min=0.3)
-        off_axis = (1 - cosv).clamp(0, 1) * (self.next_gate < 2).float()
+        off_axis = (1 - cosv / self.cos_free).clamp(0, 1.5) * (self.next_gate < 2).float()
         rew = (progress + c.r_gate * passed.float() + c.r_finish * success.float()
                - c.r_time - c.r_crash * self.crash_scale * fail.float()
                - c.k_smooth * self.crash_scale * (a - self.hist[:, 0]).square().sum(1)

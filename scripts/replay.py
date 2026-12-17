@@ -7,7 +7,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from dronerl.course import CourseState
 from dronerl.evaluate import evaluate
-from dronerl.policies import teacher_policy
+from dronerl.policies import load_policy
 from dronerl.video import write_gif, write_replay
 
 p = argparse.ArgumentParser()
@@ -21,7 +21,7 @@ p.add_argument("--slowmo", type=float, default=2.0)
 p.add_argument("--gif", action="store_true")
 p.add_argument("--device", default="mps")
 a = p.parse_args()
-res, tr, env, ok, lap = evaluate(teacher_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed, record=True)
+res, tr, env, ok, lap = evaluate(load_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed, record=True)
 print(res)
 L = tr["live"].float()
 spd, act = tr["vel"].norm(dim=-1), tr["action"]
@@ -40,7 +40,7 @@ if a.out and len(idx):
     T = int(live[:, i].sum())
     st = env.course.state
     course = CourseState(**{k: v[i:i + 1].cpu() for k, v in vars(st).items()})
-    traj = dict(course=course, title=f"episode {i}, " + (f"lap {lap[i]:.2f} s" if ok[i] else "failed"),
+    traj = dict(course=course, cam_uptilt=env.cfg.cam_uptilt_deg, title=f"episode {i}, " + (f"lap {lap[i]:.2f} s" if ok[i] else "failed"),
                 **{k: tr[k][:T, i] for k in ("pos", "quat", "vel", "action", "gates_passed")})
     write_replay(traj, a.out + ".mp4", slowmo=a.slowmo)
     if a.gif:

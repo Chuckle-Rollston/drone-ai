@@ -8,7 +8,6 @@ state are carried across training windows and cleared only when an episode reset
 at the start of every iteration the cache is re-encoded with the current weights, so it always matches the net being trained.
 With --long, a share of the envs fly long courses (--long-share) and the rest the two-gate course, each with its own teacher."""
 import argparse, json, os, shutil, subprocess, sys, time
-from dataclasses import fields, replace
 
 import psutil
 import torch
@@ -17,7 +16,7 @@ root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, root)
 from dronerl.env import RaceEnv
 from dronerl.evaluate import evaluate
-from dronerl.physics import QuadParams
+from dronerl.physics import params_from
 from dronerl.policies import load_teacher
 from dronerl.student import (AUX_DIM, EXTRA_DIM, FRAME_EVERY, MARK_DIM, MEM_SLOTS, MemStudent, MemStudentPolicy, Sensors, Student,
                              StudentPolicy, aux_targets, extra_targets, mark_targets)
@@ -50,7 +49,7 @@ p.add_argument("--marks", action="store_true", help="with --long: rainbow gates 
 p.add_argument("--fov", type=float, nargs=2, default=None, help="horizontal FOV range in degrees, drawn per episode (default: fixed 100)")
 p.add_argument("--tilt", type=float, nargs=2, default=None, help="camera uptilt range in degrees, drawn per episode (default: fixed 45)")
 p.add_argument("--cam-noise", type=float, nargs=2, default=(0.0, 0.0), help="std (deg) of the FOV and tilt given to the net (--arch mem)")
-p.add_argument("--phys", nargs="*", default=[], help="override QuadParams fields, e.g. latency_jitter=0.002 (Python literals)")
+p.add_argument("--phys", nargs="*", default=[], help="override QuadParams fields, e.g. latency_walk=0.004 latency_jitter=0.002 tw_range=4,8")
 a = p.parse_args()
 
 assert a.horizon % FRAME_EVERY == 0
@@ -71,14 +70,7 @@ print("args", json.dumps(vars(a)), flush=True)
 torch.manual_seed(0)
 dev = torch.device(a.device)
 
-names = {f.name for f in fields(QuadParams)}
-over = {}
-for kv in a.phys:
-    k, v = kv.split("=", 1)
-    if k not in names:
-        p.error(f"QuadParams has no field {k}")
-    over[k] = eval(v, {})
-params = replace(QuadParams(), **over)
+params = params_from(a.phys)
 cam = dict(fov=tuple(a.fov) if a.fov else None, tilt=tuple(a.tilt) if a.tilt else None, cam_noise=tuple(a.cam_noise))
 
 
@@ -157,7 +149,7 @@ def memory():
 
 
 for it in range(1, a.iters + 1):
-    beta = 0.0 if a.resume else max(0.0, 1 - it / a.warm)
+    beta = 0.0 if a.resume else max(0.0, 1 - it / max(a.warm, 1e-9))
     imgs, vecs, acts, auxs, resets, mems, valids, ages = [], [], [], [], [], [], [], []
     h0 = h.clone()
     net.eval()

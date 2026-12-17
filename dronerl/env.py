@@ -12,15 +12,20 @@ from .physics import QuadParams, QuadSim
 class EnvCfg:
     dt: float = 0.01
     max_steps: int = 1000          # 10 s
-    finish_steps: int = 50         # must survive 0.5 s after gate 2 to count as success
+    # Success = both gates, then a controlled recovery: at least finish_steps after gate 2, slow and clear of the ground.
+    # (Ending 0.5 s after gate 2 regardless of state taught the policy to dive through and crash just afterwards.)
+    finish_steps: int = 50
+    finish_speed: float = 3.0
+    finish_alt: float = 0.5
     virtual_dist: float = 6.0      # target point beyond gate 2
     # reward
     k_progress: float = 1.0        # per metre closed on the target
     r_gate: float = 10.0
     r_finish: float = 10.0
-    r_time: float = 0.01           # per step; max total 10 < r_crash, so crashing early never pays
-    r_crash: float = 12.0          # also used for a miss
-    k_smooth: float = 0.02         # * |a_t - a_{t-1}|^2
+    k_brake: float = 0.3           # after gate 2 only: reward per m/s of speed shed (potential-based)
+    r_time: float = 0.01           # per step, max total 10
+    r_crash: float = 20.0          # also used for a miss; exceeds every running cost of a full-length noisy episode
+    k_smooth: float = 0.004        # * |a_t - a_{t-1}|^2
     k_rate: float = 0.0002         # * |omega|^2
     k_view: float = 0.01           # penalty when the target leaves the camera axis (needed by the vision student)
     cam_uptilt_deg: float = 25.0
@@ -30,7 +35,7 @@ class EnvCfg:
     push_dw: float = 3.0           # rad/s
 
 
-STAT_NAMES = ["episodes", "success", "gate1", "gate2", "crash", "miss", "timeout", "lap_sum", "ret_sum", "len_sum", "top_speed_sum"]
+STAT_NAMES = ["episodes", "success", "gate1", "gate2", "crash", "miss", "timeout", "lap_sum", "ret_sum", "len_sum", "top_speed_sum", "hard_episodes", "hard_success"]
 HIST = 4  # previous actions in the observation, covers the actuation latency
 
 
@@ -136,7 +141,7 @@ class RaceEnv:
     def step(self, action):
         c, s = self.cfg, self.sim
         a = action.clamp(-1, 1)
-        prev = s.pos
+        prev, prev_speed = s.pos, s.vel.norm(dim=1)
         if c.push_prob > 0:
             hit = self._rand(self.n) < c.push_prob * self.level
             r = torch.randn(self.n, 6, device=self.device, generator=self.gen)
@@ -150,30 +155,36 @@ class RaceEnv:
         dist = d1.norm(dim=1)
         progress = (tgt - prev).norm(dim=1) - dist
         self.steps = self.steps + 1
+        recovering = self.next_gate == 2       # no progress reward past gate 2, only braking
+        speed = s.vel.norm(dim=1)
+        progress = torch.where(recovering, c.k_brake * (prev_speed - speed), c.k_progress * progress)
         done2 = passed & (self.next_gate == 1)
         self.lap = torch.where(done2, self.steps * c.dt, self.lap)
         self.next_gate = self.next_gate + passed.long()
         self.since_g2 = self.since_g2 + (self.next_gate == 2).long()
         fail = crashed | missed
-        success = (self.since_g2 >= c.finish_steps) & ~fail
+        success = (self.since_g2 >= c.finish_steps) & (speed < c.finish_speed) & (s.pos[:, 2] > c.finish_alt) & ~fail
         timeout = (self.steps >= c.max_steps) & ~fail & ~success
         R = quat_to_mat(s.quat)
         axis = torch.matmul(R, self.cam_axis)
         cosv = (axis * d1).sum(1) / dist.clamp(min=0.3)
         off_axis = (1 - cosv).clamp(0, 1) * (self.next_gate < 2).float()
-        rew = (c.k_progress * progress + c.r_gate * passed.float() + c.r_finish * success.float()
+        rew = (progress + c.r_gate * passed.float() + c.r_finish * success.float()
                - c.r_time - c.r_crash * fail.float()
                - c.k_smooth * (a - self.hist[:, 0]).square().sum(1)
                - c.k_rate * s.omega.square().sum(1) - c.k_view * off_axis)
+        rew = torch.where(torch.isfinite(rew), rew, torch.full_like(rew, -c.r_crash))   # a diverged state counts as a crash
         self.hist = torch.cat([a[:, None], self.hist[:, :-1]], 1)
         self.ret = self.ret + rew
         self.top_speed = torch.maximum(self.top_speed, s.vel.norm(dim=1))
         done = fail | success | timeout
         f = done.float()
+        hard = f * (self.level >= self.max_difficulty - 1e-4)    # the curriculum is judged on its hardest level only
         self.stats = self.stats + torch.stack([
             f.sum(), success.float().sum(), (f * (self.next_gate >= 1)).sum(), (f * (self.next_gate >= 2)).sum(),
             crashed.float().sum(), (missed & ~crashed).float().sum(), timeout.float().sum(),
-            (success.float() * self.lap).sum(), (f * self.ret).sum(), (f * self.steps).sum(), (f * self.top_speed).sum()])
+            (success.float() * self.lap).sum(), (f * self.ret).sum(), (f * self.steps).sum(), (f * self.top_speed).sum(),
+            hard.sum(), (hard * success).sum()])
         info = dict(success=success, crashed=crashed, missed=missed & ~crashed, timeout=timeout, passed=passed,
                     lap=self.lap, reason=out["reason"], steps=self.steps, top_speed=self.top_speed)
         if self.auto_reset:
@@ -187,4 +198,5 @@ class RaceEnv:
         e, k = max(v["episodes"], 1), max(v["success"], 1)
         return dict(episodes=v["episodes"], success=v["success"] / e, gate1=v["gate1"] / e, gate2=v["gate2"] / e,
                     crash=v["crash"] / e, miss=v["miss"] / e, timeout=v["timeout"] / e, lap=v["lap_sum"] / k,
-                    ret=v["ret_sum"] / e, ep_len=v["len_sum"] / e, top_speed=v["top_speed_sum"] / e)
+                    ret=v["ret_sum"] / e, ep_len=v["len_sum"] / e, top_speed=v["top_speed_sum"] / e,
+                    hard_success=v["hard_success"] / max(v["hard_episodes"], 1))

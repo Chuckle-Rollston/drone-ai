@@ -33,7 +33,7 @@ Gate frame: origin at opening centre, +x = required pass direction, yaw about wo
     box_pos(N,B,3) centre, box_half(N,B,3), box_yaw(N,B), box_on(N,B) bool
     start_pos(N,3) start_yaw(N)
 @dataclass CourseCfg: gate_half=0.76 (inner half-opening), gate_border=0.20 (frame width), gate_depth=0.10 (full),
-    drone_radius=0.17, bounds_lo=(-4,-8,0), bounds_hi=(34,8,6), num_cyl=4, num_box=2, ...
+    drone_radius=0.17, bounds_lo=(-4,-8,0), bounds_hi=(46,8,6), num_cyl=4, num_box=2, ...
 class Course:
     __init__(num_envs, device, cfg, seed)
     state: CourseState

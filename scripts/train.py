@@ -66,7 +66,7 @@ for it in range(1, a.iters + 1):
     m = ppo.update(D)
     s = env.pop_stats()
     if s["episodes"] > 200:
-        ema = s["success"] if ema is None else 0.9 * ema + 0.1 * s["success"]
+        ema = s["hard_success"] if ema is None else 0.9 * ema + 0.1 * s["hard_success"]
         if ema > a.up and env.max_difficulty < 1:
             env.max_difficulty = min(1.0, env.max_difficulty + 0.02)
             ema -= 0.02    # brief pause so the new level is actually measured
@@ -77,7 +77,7 @@ for it in range(1, a.iters + 1):
     log.write(json.dumps(row) + "\n")
     log.flush()
     if it % 10 == 0:
-        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} succ {s['success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} "
+        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} succ {s['success']:.3f} hard {s['hard_success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} "
               f"to {s['timeout']:.3f} lap {s['lap']:.2f} vmax {s['top_speed']:.1f} ret {s['ret']:.1f} std {m['std']:.2f} lr {m['lr']:.1e} kl {m['kl']:.3f} "
               f"vl {m['v_loss']:.3f} sps {row['sps']} rss {rss:.1f} gpu {gpu:.1f}", flush=True)
     if not all(x == x for x in m.values()):
@@ -87,7 +87,7 @@ for it in range(1, a.iters + 1):
         sys.exit("memory limit reached")
     if it % a.eval_every == 0 or it == a.iters:
         save(os.path.join(out, "last.pt"), it=it)
-        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, env_cfg=ecfg)
+        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg)    # reported results use other seeds
         score = e["success_rate"] - 0.05 * (e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:

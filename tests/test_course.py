@@ -16,6 +16,8 @@ R = 0.17
 LIMIT = 0.76 - 0.17   # 0.59
 
 
+XMAX = CourseCfg().bounds_hi[0]
+
 def make(n=1, yaw1=0.0, yaw2=0.0, device="cpu"):
     """Course with gates at (8,0,2) and (22,0,2) and every obstacle off."""
     c = Course(n, device, CourseCfg(), seed=0)
@@ -239,7 +241,7 @@ def test_ground_bounds_nan():
     for a, b in (((3, 7.7, 2), (3, 7.84, 2)), ((3, -7.7, 2), (3, -7.84, 2)), ((3, 0, 5.7), (3, 0, 5.84)),
                  ((-3.7, 0, 2), (-3.84, 0, 2))):
         assert run(c, line(a, b)) == crash(Reason.OUT_OF_BOUNDS)
-    assert run(c, line((33.7, 0, 2), (33.84, 0, 2)), 2) == crash(Reason.OUT_OF_BOUNDS)
+    assert run(c, line((XMAX - 0.3, 0, 2), (XMAX - 0.16, 0, 2)), 2) == crash(Reason.OUT_OF_BOUNDS)
     assert run(c, torch.full((1, 6, 3), float("nan"))) == crash(Reason.OUT_OF_BOUNDS)
 
 
@@ -266,7 +268,7 @@ def _reference(s, i, path, g):
     for j in np.flatnonzero(s["box_on"][i]):
         dist[3] = min(dist[3], _box_dist(dense, s["box_pos"][i, j], s["box_half"][i, j], s["box_yaw"][i, j]).min())
     dist[4] = dense[:, 2].min()
-    dist[5] = min((dense[:, :2] - [-4, -8]).min(), (np.array([34, 8, 6]) - dense).min())
+    dist[5] = min((dense[:, :2] - [-4, -8]).min(), (np.array([XMAX, 8, 6]) - dense).min())
     margin = min(abs(d - R) for d in dist.values())
     for k in range(1, 6):
         if dist[k] <= R:

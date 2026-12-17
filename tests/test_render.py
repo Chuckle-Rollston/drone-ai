@@ -18,6 +18,8 @@ CFG = CourseCfg()
 HAS_MPS = torch.backends.mps.is_available()
 
 
+XMAX = CourseCfg().bounds_hi[0]
+
 def make_course(gate_pos=((8, 0, 2), (22, 0, 2)), gate_yaw=(0, 0), cyl=(), box=()):
     """N=1 course. cyl: (x, y, r, h, on); box: (x, y, z, hx, hy, hz, yaw, on). Missing slots are off."""
     cyl = list(cyl) + [(0, 0, 0.1, 0.1, 0)] * (CFG.num_cyl - len(cyl))
@@ -50,7 +52,7 @@ def is_orange(p):
 def test_gate_geometry_and_axis_depth():
     rgb, depth = shot(make_course(), (4, 0, 2))
     f, c = 32.5, 32                                  # focal length in px, centre pixel
-    assert depth[c, c] == pytest.approx(34 - 4, abs=1e-3)           # through both openings to the far wall
+    assert depth[c, c] == pytest.approx(XMAX - 4, abs=1e-3)           # through both openings to the far wall
     zf = 4 - CFG.gate_depth / 2                      # optical-axis depth of the front face
     k = round((CFG.gate_half + 0.6 * CFG.gate_border) / zf * f)     # pixel offset of the middle of a bar
     for i, j in ((c - k, c), (c + k, c), (c, c - k), (c, c + k), (c - k, c - k)):
@@ -102,7 +104,7 @@ def test_yaw_pitch_roll_signs():
     assert d[32, 32] == pytest.approx(math.hypot(5, 5) - 0.5, abs=1e-3)   # yaw left finds the box, face-on
     _, cam = fpv_camera_pose(torch.zeros(1, 3), euler(), 30.0)
     _, d = shot(c, (0, 0, 2), cam)
-    assert d[32, 32] == FAR and (shot(c, (0, 0, 2))[1][32, 32] - 34).abs() < 1e-3     # uptilt looks above the wall
+    assert d[32, 32] == FAR and (shot(c, (0, 0, 2))[1][32, 32] - XMAX).abs() < 1e-3     # uptilt looks above the wall
     _, d = shot(make_course(), (2, 0, 2), euler(roll=math.pi / 2))
     assert d[32, -1] < 4 < d[32, 0]               # rolled right side down: ground on the right of the image
 

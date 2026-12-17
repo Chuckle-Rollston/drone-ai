@@ -65,7 +65,7 @@ class CourseCfg:
     gate_depth: float = 0.10     # full depth
     drone_radius: float = 0.17
     bounds_lo: tuple = (-4.0, -8.0, 0.0)
-    bounds_hi: tuple = (34.0, 8.0, 6.0)
+    bounds_hi: tuple = (46.0, 8.0, 6.0)
     num_cyl: int = 4
     num_box: int = 2
     # miss rule

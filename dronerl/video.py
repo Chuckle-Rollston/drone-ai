@@ -1,8 +1,9 @@
-"""Replay videos: chase view with FPV inset, top-down map and text HUD.
+"""Replay videos: chase view with FPV inset, top-down map, text HUD and transmitter sticks.
 
 traj is a dict of CPU tensors for one episode sampled every DT seconds:
     course        CourseState with N=1
     pos(T,3) quat(T,4) vel(T,3) action(T,4) gates_passed(T,)
+                  action[t] is the command of the step that ended in state t (dronerl.evaluate records it that way)
     title         optional str shown in the HUD
     cfg           optional CourseCfg (default CourseCfg())
     cam_uptilt    optional FPV camera tilt in degrees (default 20)
@@ -63,27 +64,35 @@ def chase_poses(pos, quat, vel):
 
 
 class _Map:
-    """Top-down map, x to the right and y up. Static parts are drawn once."""
+    """Top-down map, x to the right and y up. Static parts are drawn once. A long track is cropped to the course and fitted
+    into width x height; gates and the drone keep the pixel size they have on the two-gate map, whatever the scale."""
 
-    def __init__(self, course, cfg, pos, width, font):
+    def __init__(self, course, cfg, pos, width, height, font):
         self.lo, hi = cfg.bounds_lo, cfg.bounds_hi
         n = int(course.n_gates[0]) if hasattr(course, "n_gates") else course.gate_yaw.shape[1]
-        if hasattr(course, "n_gates"):                # long track: crop the arena to the course, at least 16:9
-            pts = torch.cat((course.gate_pos[0, :n, :2], pos[:, :2]))
-            a, b = pts.amin(0) - 5, pts.amax(0) + 5
-            mid, w2 = (a + b) / 2, (b - a) / 2
-            w2 = torch.stack((torch.maximum(w2[0], w2[1]), torch.maximum(w2[1], w2[0] * 0.5625)))
-            self.lo, hi = (mid - w2).tolist(), (mid + w2).tolist()
+        long = hasattr(course, "n_gates")
         self.k = width / (hi[0] - self.lo[0])
+        self.unit = 1.0                               # size of the symbols in metres of map
+        if long:
+            m, cap = 0.065 * width, 0.05 * width      # px: room for the gate numbers all round and the caption on top
+            pts = torch.cat((course.gate_pos[0, :n, :2], pos[:, :2]))
+            a, b = pts.amin(0), pts.amax(0)
+            size = (b - a).clamp(min=1.0)
+            self.k = min((width - 2 * m) / float(size[0]), (height - 2 * m - cap) / float(size[1]), width / 35)
+            w2 = torch.maximum(size / 2 + m / self.k, torch.tensor([0.42, 0.3]) * width / 2 / self.k)      # the caption must fit
+            self.lo, hi = ((a + b) / 2 - w2).tolist(), ((a + b) / 2 + w2).tolist()
+            hi[1] += cap / self.k
+            self.unit = max(1.0, width / 50 / self.k)
+        self.grid = next(g for g in (5, 10, 20, 50) if g * self.k >= width / 25)
         self.ss = 2                                   # supersampling for smooth lines
-        self.size = (width, round((hi[1] - self.lo[1]) * self.k))
+        self.size = (round((hi[0] - self.lo[0]) * self.k), round((hi[1] - self.lo[1]) * self.k))
         self.hi_y = hi[1]
         img = Image.new("RGB", (self.size[0] * self.ss, self.size[1] * self.ss), (30, 37, 46))
         dr = ImageDraw.Draw(img)
         w, h = img.size
-        for x in range(int(np.ceil(self.lo[0] / 5)) * 5, int(hi[0]) + 1, 5):
+        for x in range(int(np.ceil(self.lo[0] / self.grid)) * self.grid, int(hi[0]) + 1, self.grid):
             dr.line([self.px(x, self.lo[1]), self.px(x, hi[1])], fill=(48, 57, 69), width=1)
-        for y in range(int(np.ceil(self.lo[1] / 5)) * 5, int(hi[1]) + 1, 5):
+        for y in range(int(np.ceil(self.lo[1] / self.grid)) * self.grid, int(hi[1]) + 1, self.grid):
             dr.line([self.px(self.lo[0], y), self.px(hi[0], y)], fill=(48, 57, 69), width=1)
         rgb = lambda c: tuple(int(255 * v) for v in c)
         for i in range(course.cyl_r.shape[1]):
@@ -96,14 +105,17 @@ class _Map:
                 corners = [self._rot(c, course.box_yaw[0, i], sx * half[0], sy * half[1])
                            for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
                 dr.polygon([self.px(*p) for p in corners], fill=rgb(BOX_COLORS[i % 2]), outline=(150, 140, 130))
+        u = self.unit
         for i in range(n):
             c, yaw = course.gate_pos[0, i], course.gate_yaw[0, i]
             w2, col = cfg.gate_half + cfg.gate_border, rgb(GATE_COLORS[int(i == n - 1)])
-            a, b = self._rot(c, yaw, 0, w2), self._rot(c, yaw, 0, -w2)
+            a, b = self._rot(c, yaw, 0, w2 * u), self._rot(c, yaw, 0, -w2 * u)
             dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
-            tip = [self._rot(c, yaw, 1.3, 0), self._rot(c, yaw, 0.6, 0.4), self._rot(c, yaw, 0.6, -0.4)]
+            tip = [self._rot(c, yaw, u * x, u * y) for x, y in ((1.3, 0), (0.6, 0.4), (0.6, -0.4))]
             dr.polygon([self.px(*p) for p in tip], fill=col)                        # required pass direction
-            dr.text(self.px(*self._rot(c, yaw, 0, w2 + 0.9)), str(i + 1), fill=col, font=font, anchor="mm")
+            # number on the left of the gate; on a long track on the outside of the turn, away from the flight path
+            right = long and 0 < i < n - 1 and float(torch.sin(course.gate_yaw[0, i + 1] - course.gate_yaw[0, i - 1])) > 0
+            dr.text(self.px(*self._rot(c, yaw, 0, (w2 + 0.9) * u * (-1 if right else 1))), str(i + 1), fill=col, font=font, anchor="mm")
         self.trail = [self.px(*p) for p in pos[:, :2].tolist()]
         dr.line(self.trail, fill=(88, 99, 114), width=self.ss)                      # whole flight, faint
         self.base = img
@@ -122,9 +134,35 @@ class _Map:
         if i > 0:
             dr.line(self.trail[:i + 1], fill=ACCENT, width=2 * self.ss)
         c = torch.as_tensor(xy)
-        dr.polygon([self.px(*self._rot(c, yaw, *p)) for p in ((0.95, 0), (-0.55, 0.55), (-0.25, 0), (-0.55, -0.55))],
+        dr.polygon([self.px(*self._rot(c, yaw, self.unit * p[0], self.unit * p[1])) for p in ((0.95, 0), (-0.55, 0.55), (-0.25, 0), (-0.55, -0.55))],
                    fill=(255, 255, 255))
         return img.resize(self.size, Image.LANCZOS)
+
+
+def stick_xy(action):
+    """Transmitter sticks (mode 2) for an action [thrust, roll, pitch, yaw rate]: (x, y) of the left and of the right stick in
+    -1..1, x to the right and y up. Positive roll is right side down and positive pitch nose down, as on the radio, but
+    positive yaw turns left. Throttle has no centre: -1 is the bottom."""
+    thrust, roll, pitch, yaw = (min(1.0, max(-1.0, float(v))) for v in action)
+    return (-yaw, thrust), (roll, pitch)
+
+
+def _sticks(action, px):
+    """Panel with both sticks, the vertical axis named above the box and the horizontal one below. Supersampled."""
+    ss, w, h = 3, px(230), px(152)
+    img = Image.new("RGBA", (w * ss, h * ss), PANEL + (205,))
+    dr, font = ImageDraw.Draw(img), ImageFont.load_default(px(15) * ss)
+    half, knob = px(48) * ss, px(8) * ss
+    for cx, (x, y), up, side in zip((px(62) * ss, (w - px(62)) * ss), stick_xy(action), ("THROTTLE", "PITCH"), ("YAW", "ROLL")):
+        cy, reach = h * ss // 2, half - knob
+        dr.rectangle([cx - half, cy - half, cx + half, cy + half], fill=(30, 37, 46), outline=(62, 70, 82), width=ss)
+        dr.line([cx - reach, cy, cx + reach, cy], fill=(62, 70, 82), width=ss)
+        dr.line([cx, cy - reach, cx, cy + reach], fill=(62, 70, 82), width=ss)
+        kx, ky = cx + x * reach, cy - y * reach
+        dr.ellipse([kx - knob, ky - knob, kx + knob, ky + knob], fill=ACCENT)
+        dr.text((cx, cy - half - px(13) * ss), up, fill=MUTED, font=font, anchor="mm")
+        dr.text((cx, cy + half + px(13) * ss), side, fill=MUTED, font=font, anchor="mm")
+    return img.resize((w, h), Image.LANCZOS)
 
 
 def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
@@ -137,6 +175,15 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
     gates = traj["gates_passed"].cpu()
     course = SimpleNamespace(**{k: getattr(traj["course"], k).cpu() for k in _FIELDS + (_LONG if hasattr(traj["course"], "n_gates") else ())})
     n_gates = int(course.n_gates[0]) if hasattr(course, "n_gates") else 2
+    if hasattr(course, "n_gates"):                    # every slot costs a ray test per pixel: drop the empty ones
+        for kind in ("cyl", "box"):
+            on = getattr(course, kind + "_on")[0]
+            keep = torch.where(on)[0] if on.any() else torch.tensor([0])
+            for f in _FIELDS:
+                if f.startswith(kind):
+                    setattr(course, f, getattr(course, f)[:, keep])
+        for f in ("gate_pos", "gate_yaw", "gate_last"):
+            setattr(course, f, getattr(course, f)[:, :n_gates])
     T = pos.shape[0]
     cam, cam_q = chase_poses(pos, quat, vel)
     fpv, fpv_q = fpv_camera_pose(pos, quat, uptilt)
@@ -155,10 +202,11 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
         return a + (b - a) * w
 
     p, q, speed = lerp(pos), lerp(quat), lerp(vel).norm(dim=1)
+    act = torch.lerp(action[i0], action[i1], w).clamp(-1, 1)      # not lerp(): that takes 4 columns for a quaternion
     views = [lerp(x) for x in (cam, cam_q, fpv, fpv_q)]
     fwd = quat_rotate(q, torch.tensor([1.0, 0.0, 0.0]).expand_as(p))
     yaw = torch.atan2(fwd[:, 1], fwd[:, 0])
-    throttle = ((action[:, 0] + 1) / 2).clamp(0, 1)
+    throttle = (act[:, 0] + 1) / 2
 
     k = height / 720 * ui
     px = lambda v: max(1, round(v * k))
@@ -168,7 +216,7 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
     fw, fh = px(400) // 2 * 2, px(260) // 2 * 2
     chase_r = Renderer(cfg, width, height, CHASE_HFOV, device, supersample=ss)
     fpv_r = Renderer(cfg, fw, fh, FPV_HFOV, device, supersample=ss)
-    tmap = _Map(course, cfg, pos, px(456), ImageFont.load_default(px(17) * 2))
+    tmap = _Map(course, cfg, pos, px(456), height - 3 * m - fh - 4, ImageFont.load_default(px(17) * 2))
     batch = max(1, min(8, 16_000_000 // (width * height * ss * ss)))
     dev_course = SimpleNamespace(**{f: getattr(course, f).expand(batch, *getattr(course, f).shape[1:]).contiguous().to(device)
                                     for f in vars(course)})
@@ -203,11 +251,11 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
             x0, y0 = width - m - mw, height - m - mh
             img.paste(tmap.draw(t, p[f].tolist()[:2], yaw[f]), (x0, y0))
             dr.rectangle([x0 - 2, y0 - 2, x0 + mw + 1, y0 + mh + 1], outline=PANEL, width=2)
-            label(dr, x0, y0, "TOP VIEW  (5 m grid)")
+            label(dr, x0, y0, f"TOP VIEW  ({tmap.grid} m grid)")
 
             rows = [("Time", f"{float(s[f]) * DT:.2f} s"), ("Speed", f"{float(speed[f]):.1f} m/s"),
                     ("Height", f"{float(p[f, 2]):.1f} m"), ("Gates", f"{int(gates[t])} / {n_gates}"),
-                    ("Throttle", f"{100 * float(throttle[t]):.0f} %")]
+                    ("Throttle", f"{100 * float(throttle[f]):.0f} %")]
             pw, rh = px(230), px(29)
             if title:
                 pw = max(pw, int(dr.textlength(title, font=font)) + px(28))
@@ -223,7 +271,9 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
             y = top + rh * len(rows) + px(4)                            # throttle bar
             bar = pw - 2 * px(14)
             dr.rectangle([m + px(14), y, m + px(14) + bar, y + px(8)], fill=(62, 70, 82))
-            dr.rectangle([m + px(14), y, m + px(14) + bar * float(throttle[t]), y + px(8)], fill=ACCENT)
+            dr.rectangle([m + px(14), y, m + px(14) + bar * float(throttle[f]), y + px(8)], fill=ACCENT)
+            sticks = _sticks(act[f], px)
+            img.paste(sticks, (m, top + rh * len(rows) + px(30)), sticks)
             label(dr, m, height - m - px(22), "CHASE VIEW" + (f"   {slowmo:g}x slow motion" if slowmo > 1 else ""))
             frame = np.asarray(img)
             yield frame

@@ -5,7 +5,7 @@ import argparse, os, sys
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from dronerl.evaluate import evaluate
+from dronerl.evaluate import choose, evaluate, flight
 from dronerl.policies import load_policy
 from dronerl.track import TrackCfg
 from dronerl.video import write_gif, write_replay
@@ -36,16 +36,10 @@ print(f"action change per step, mean {((da.mean(-1) * L[1:]).sum() / L[1:].sum()
 pos, live = tr["pos"], tr["live"]
 jump = (pos[1:] - pos[:-1]).norm(dim=-1) * L[1:]
 print(f"largest position jump per 10 ms {jump.max():.3f} m (= {jump.max() * 100:.1f} m/s)")
-idx = torch.where(ok if a.pick != "fail" else ~ok)[0]
-if a.out and len(idx):
-    order = idx[(lap / env.goal.cpu())[idx].argsort()]
-    i = int(order[len(order) // 2] if a.pick == "median" else order[0])
-    T = int(live[:, i].sum())
-    st = env.course.state
-    course = type(st)(**{k: v[i:i + 1].cpu() for k, v in vars(st).items()})
-    traj = dict(course=course, cfg=env.course.cfg, cam_uptilt=env.cfg.cam_uptilt_deg, title=f"episode {i}, " + (f"lap {lap[i]:.2f} s" if ok[i] else "failed"),
-                **{k: tr[k][:T, i] for k in ("pos", "quat", "vel", "action", "gates_passed")})
+i = choose(lap / env.goal.cpu(), ok if a.pick != "fail" else ~ok, "median" if a.pick == "median" else "best")
+if a.out and i is not None:
+    traj = flight(tr, env, i, f"episode {i}, " + (f"lap {lap[i]:.2f} s" if ok[i] else "failed"))
     write_replay(traj, a.out + ".mp4", slowmo=a.slowmo)
     if a.gif:
         write_gif(traj, a.out + ".gif")
-    print("wrote", a.out, "episode", i, "steps", T)
+    print("wrote", a.out, "episode", i, "steps", len(traj["pos"]))

@@ -1,4 +1,4 @@
-"""Unbiased evaluation: every env flies exactly one episode, all episodes are counted."""
+"""Unbiased evaluation: every env flies exactly one episode, all episodes are counted. Also picks single flights for replays."""
 import torch
 
 from .env import RaceEnv
@@ -51,4 +51,20 @@ def evaluate(policy, episodes=100, difficulty=1.0, device="mps", seed=12345, env
         return out
     keys = ("pos", "quat", "vel", "action", "gates_passed", "live", "omega", "motor")
     traj = {k: torch.stack([l[i] for l in log]) for i, k in enumerate(keys)}
+    traj.update(crashed=res["crashed"].cpu(), reason=reason.cpu(), gates=gates.cpu())      # per episode, not per step
     return out, traj, env, ok.cpu(), lap.cpu()
+
+
+def choose(order_by, among, pick="median"):
+    """Index of the episode with the median or smallest order_by (N,) where among (N,) is true, or None if there is none."""
+    idx = torch.where(among)[0]
+    order = idx[order_by[idx].argsort()]
+    return int(order[len(order) // 2 if pick == "median" else 0]) if len(order) else None
+
+
+def flight(tr, env, i, title):
+    """One recorded episode in the form dronerl.video wants."""
+    T, st = int(tr["live"][:, i].sum()), env.course.state
+    course = type(st)(**{k: v[i:i + 1].cpu() for k, v in vars(st).items()})
+    return dict(course=course, cfg=env.course.cfg, cam_uptilt=env.cfg.cam_uptilt_deg, title=title,
+                **{k: tr[k][:T, i] for k in ("pos", "quat", "vel", "action", "gates_passed")})

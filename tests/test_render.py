@@ -243,6 +243,40 @@ def demo_traj():
                 title="Renderer demo (scripted path)")
 
 
+def test_stick_directions():
+    """Each stick as drawn against what the simulated drone does with that action."""
+    import numpy as np
+    from dronerl.mathutils import quat_rotate
+    from dronerl.physics import QuadSim
+    from dronerl.video import ACCENT, _sticks
+
+    def knobs(a):                                     # (left x, left y, right x, right y), up and right positive
+        im = np.asarray(_sticks(a, lambda v: v).convert("RGB")).astype(int)
+        hit, mid = np.abs(im - np.array(ACCENT)).sum(-1) < 40, im.shape[1] // 2
+        out = []
+        for half, cx in ((hit[:, :mid], 62), (hit[:, mid:], im.shape[1] - 62 - mid)):
+            y, x = np.nonzero(half)
+            out += [(x.mean() - cx) / 40, (im.shape[0] / 2 - y.mean()) / 40]
+        return np.array(out)
+
+    def fly(a):                                       # nose and left wing after 0.1 s, change of climb rate
+        sim = QuadSim(1, "cpu")
+        sim.reset(torch.ones(1, dtype=torch.bool), torch.tensor([[0.0, 0, 50]]), torch.zeros(1, 3), euler())
+        for _ in range(10):
+            sim.step(torch.tensor([a]))
+        axis = lambda *v: quat_rotate(sim.quat, torch.tensor([v]))[0]
+        return axis(1.0, 0, 0), axis(0, 1.0, 0), float(sim.vel[0, 2])
+
+    hover = float(QuadSim(1, "cpu").hover_action()[0])
+    near = lambda a, *want: np.abs(knobs(a) - np.array(want)).max() < 0.04
+    assert near((-1, 0, 0, 0), 0, -1, 0, 0) and near((1, 0, 0, 0), 0, 1, 0, 0)
+    assert near((-3, 2, 0, 0), 0, -1, 1, 0)                               # clamped like env.step does
+    assert fly((1.0, 0, 0, 0))[2] > 1 and fly((-1.0, 0, 0, 0))[2] < -0.3  # throttle up climbs
+    assert near((0, 0.5, 0, 0), 0, 0, 0.5, 0) and fly((hover, 0.5, 0, 0))[1][2] > 0.1      # roll stick right: left wing up
+    assert near((0, 0, 0.5, 0), 0, 0, 0, 0.5) and fly((hover, 0, 0.5, 0))[0][2] < -0.1     # pitch stick up: nose down
+    assert near((0, 0, 0, -0.5), 0.5, 0, 0, 0) and fly((hover, 0, 0, -0.5))[0][1] < -0.05  # yaw stick right: nose to the right
+
+
 def test_write_replay_and_gif(tmp_path):
     import imageio_ffmpeg
     from dronerl.video import write_gif, write_replay

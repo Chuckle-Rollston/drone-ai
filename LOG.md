@@ -124,3 +124,9 @@
 ## 2026-12-18 01:41 - check-in: student 48%
 - s2b at iteration ~1300 of 3800: selection evals 40, 42, 46, 48%. Failures are mostly gate-frame contact (164 of 264), so precision in locating the gate is the limit, not obstacle avoidance. Action loss still falling (0.0112). Decision: leave it running.
 - ~12 GB, 50% memory free.
+
+## 2026-12-18 02:21 - check-in: student run
+- s2b selection eval: success 0.547, lap 1.717 s
+- s2b selection eval: success 0.555, lap 1.722 s
+- s2b selection eval: success 0.602, lap 1.727 s
+- it 2030 t 7170s beta 0.00 act 0.0089 aux 0.0039 succ 0.758 g. Healthy, left running.

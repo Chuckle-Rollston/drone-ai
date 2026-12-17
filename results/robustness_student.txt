@@ -1,0 +1,11 @@
+training distribution                    success  79.4%  lap 1.73 s
+latency 35 ms (trained 10-30)            success  76.2%  lap 1.77 s
+latency 50 ms                            success  59.2%  lap 1.83 s
+motor lag 50 ms (trained 25-39)          success  78.0%  lap 1.75 s
+mass +15% on top of the trained +-10%    success  76.7%  lap 1.81 s
+mass +30%                                success  63.2%  lap 1.90 s
+rotor thrust -15%                        success  76.3%  lap 1.87 s
+rotor thrust +15%                        success  72.5%  lap 1.61 s
+drag x2                                  success  42.1%  lap 2.03 s
+wind x2 (8 m/s + gusts)                  success  56.5%  lap 1.74 s
+rate loop gains -30%                     success  78.3%  lap 1.73 s

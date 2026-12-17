@@ -1,0 +1,8 @@
+1000 episodes each, full difficulty, seed 5. Accelerations are over 50 ms windows, in g.
+                          teacher  lap   student  lap
+as trained                97.2%   1.73   77.8%   1.73
+no axial quadratic drag   96.2%   1.69   75.4%   1.69
+half axial drag           92.9%   1.65   68.9%   1.66
+no axial drag             76.2%   1.68   34.0%   1.73
+half drag, all axes       86.9%   1.70   45.3%   1.69
+Acceleration as trained: median 3.8 / 3.7, 99th percentile 7.6 / 7.6, max 10.8 / 11.7 (teacher / student)

@@ -24,12 +24,12 @@ There is no ground contact: the ground only appears through ground effect, crash
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from torch import Tensor
 
-__all__ = ["QuadParams", "QuadSim"]
+__all__ = ["QuadParams", "QuadSim", "params_from"]
 
 
 @dataclass
@@ -90,6 +90,12 @@ class QuadParams:
     # Pure transport delay. The published ~40 ms command-to-force figure may already contain motor lag.
     latency: float = 0.020
     latency_range: tuple = (0.010, 0.030)  # s; uniform at randomize=1
+    # Latency that changes during the flight (off when both are 0, the default). Each control step the latency follows a
+    # mean-reverting walk around the episode's draw, plus white jitter, kept inside latency_range. Both scale with randomize.
+    # Commands stay in order: a drop skips ahead to the newest command that is due, a rise holds the current one.
+    latency_walk: float = 0.0  # s; stationary standard deviation of the walk (e.g. 0.004)
+    latency_tau: float = 0.5  # s; its correlation time
+    latency_jitter: float = 0.0  # s; standard deviation of the per-step jitter on top (e.g. 0.002)
     # --- IMU (all scale with randomize) ---
     gyro_noise: float = 0.05  # rad/s rms per 2 ms sample; frame vibration dominates sensor noise
     accel_noise: float = 0.5  # m/s^2 rms, vibration
@@ -109,6 +115,11 @@ class QuadParams:
     rand_drag: float = 0.30
     rand_gain: float = 0.10
     soc_range: tuple = (0.75, 1.0)  # initial state of charge; nominal is 1.0
+    # Wide thrust-to-weight randomisation (off when empty, the default). At randomize=1 the fresh-pack full-throttle T/W is
+    # log-uniform over this range, at 0 it is the nominal 6.0. Replaces rand_kf; kf follows the drawn mass so T/W is exact.
+    # A stronger airframe gets a matching tune and pack: rate gains and battery resistance scale with 1/kf, so the rate loop
+    # and the relative sag stay those of the nominal quad. Not given to the policy.
+    tw_range: tuple = ()  # e.g. (3.0, 10.0)
 
     @property
     def v_ref(self) -> float:
@@ -116,6 +127,17 @@ class QuadParams:
         ocv = self.cells * self.cell_full - self.battery_r * self.avionics_current
         power = 4 * self.kappa * self.kf * self.w_max**3 / self.power_eff
         return 0.5 * (ocv + math.sqrt(ocv * ocv - 4 * self.battery_r * power))
+
+
+def params_from(overrides=(), base: QuadParams | None = None) -> QuadParams:
+    """QuadParams with "name=value" overrides; tuples as comma lists, e.g. ["latency_walk=0.004", "tw_range=3,10"]."""
+    p = QuadParams() if base is None else base
+    kw = {}
+    for kv in overrides:
+        k, v = kv.split("=")
+        old = getattr(p, k)  # AttributeError for an unknown field
+        kw[k] = tuple(float(x) for x in v.split(",") if x) if isinstance(old, tuple) else type(old)(float(v))
+    return replace(p, **kw)
 
 
 # Motor order follows Betaflight: rear-right, front-right, rear-left, front-left. "Props in" spin
@@ -218,6 +240,12 @@ class QuadSim:
         self._hist_len = 1 + math.ceil(max(p.latency, *p.latency_range) / dt - 1e-9)
         self._steps_ago = t([float(i) for i in range(self._hist_len)])
         self._substep_idx = t([float(k) for k in range(substeps)])
+        self._lat_dyn = p.latency_walk > 0 or p.latency_jitter > 0
+        self._lat_bounds = (min(p.latency_range), max(p.latency_range))
+        self._lat_decay = math.exp(-dt / p.latency_tau)
+        self._lat_kick = p.latency_walk * math.sqrt(1 - self._lat_decay**2)
+        self._gen_lat = torch.Generator(device=self.device).manual_seed(seed + 2_000_003)
+        self._tw_nom = 4 * p.kf * p.w_max**2 / (p.mass * p.gravity) if p.kf > 0 else 1.0
 
         n = num_envs
         z3 = torch.zeros(n, 3, device=self.device, dtype=dtype)
@@ -235,6 +263,11 @@ class QuadSim:
         self.voltage = torch.ones(n, 1, device=self.device, dtype=dtype)
         self._hist = torch.zeros(n, self._hist_len, 4, device=self.device, dtype=dtype)
         self._delay_w = torch.zeros(n, substeps, self._hist_len, device=self.device, dtype=dtype)
+        self.cmd = torch.zeros(n, substeps, 4, device=self.device, dtype=dtype)  # command in force per substep, last step
+        if self._lat_dyn:
+            self._lat = torch.full((n, 4), p.latency, device=self.device, dtype=dtype)
+            self._applied = torch.zeros(n, 1, device=self.device, dtype=dtype)
+            self._lat_now = torch.zeros(n, 1, device=self.device, dtype=dtype)
         self.last_path = torch.zeros(n, substeps + 1, 3, device=self.device, dtype=dtype)
         self._par = torch.ones(n, sum(w for _, w in self._LAYOUT), device=self.device, dtype=dtype)
         self._unpack()
@@ -251,6 +284,11 @@ class QuadSim:
     @property
     def mass(self) -> Tensor:
         return 1.0 / self.inv_mass
+
+    @property
+    def latency_now(self) -> Tensor:
+        """(N,1) latency in force during the last step, s (before rounding to a substep in the dynamic case)."""
+        return self._lat_now if self._lat_dyn else self.latency
 
     @torch.no_grad()
     def reset(self, mask, pos, vel, quat, omega=None, randomize=0.0):
@@ -270,13 +308,22 @@ class QuadSim:
         mass = p.mass * (1 + p.rand_mass * sym[:, 0:1])
         inertia = self._inertia_nom * (1 + p.rand_inertia * sym[:, 1:2]) * (1 + p.rand_inertia_axis * sym[:, 2:5])
         kf = p.kf * (1 + p.rand_kf * sym[:, 5:6])
+        tune = None
+        if p.tw_range:  # drawn after everything else, so the default stream is unchanged
+            u = torch.rand(n, 1, generator=self._gen_reset, device=self.device, dtype=self.dtype)
+            lo, hi = (math.log(x / self._tw_nom) for x in p.tw_range)
+            tune = torch.exp(r * (lo + (hi - lo) * u))  # kf scale for the same mass; exactly 1 at level 0
+            kf = p.kf * tune * (mass / p.mass)
         tau = mix(p.motor_tau, p.motor_tau_range, rnd[:, 6:7])
         drag_rotor = self._rotor_nom * (1 + p.rand_drag * sym[:, 7:10])
         drag_body = self._body_nom * (1 + p.rand_drag * sym[:, 10:13])
         gains = self._gain_nom.reshape(1, 9) * (1 + p.rand_gain * sym[:, 13:22])
         batt_r = mix(p.battery_r, p.battery_r_range, rnd[:, 22:23])
+        if tune is not None:
+            gains, batt_r = gains / tune, batt_r / tune
         soc = mix(1.0, p.soc_range, rnd[:, 23:24])
-        lat_sub = torch.round(mix(p.latency, p.latency_range, rnd[:, 24:25]) / self.h)  # whole substeps
+        lat_s = mix(p.latency, p.latency_range, rnd[:, 24:25])
+        lat_sub = torch.round(lat_s / self.h)  # whole substeps
         heading = 2 * math.pi * rnd[:, 25:26]
         speed = p.wind_max * r * rnd[:, 26:27]
         wind = torch.cat((speed * torch.cos(heading), speed * torch.sin(heading), torch.zeros_like(r)), 1)
@@ -289,6 +336,12 @@ class QuadSim:
         # Substep k of the current step uses the action issued ceil((lat_sub - k)/substeps) steps ago.
         ago = torch.ceil((lat_sub - self._substep_idx) / self.substeps - 1e-4).clamp_min(0)
         delay_w = (ago[:, :, None] == self._steps_ago).to(self.dtype)
+        if self._lat_dyn:  # walk state: current, centre, lower and upper bound (s); index of the command now applied
+            lo, hi = (p.latency + r * (b - p.latency) for b in self._lat_bounds)
+            lat = torch.cat((lat_s, lat_s, lo, hi), 1)
+            self._lat_now = torch.where(mask[:, None], lat_sub * self.h, self._lat_now)
+            self._lat = torch.where(mask[:, None], lat, self._lat)
+            self._applied = torch.where(mask[:, None], ago[:, :1] - 1, self._applied)
 
         # Pack voltage already loaded by the hover current
         ocv = self._ocv(soc)
@@ -308,6 +361,7 @@ class QuadSim:
         self._unpack()
         self._delay_w = torch.where(m2, delay_w, self._delay_w)
         self._hist = torch.where(m2, hist, self._hist)
+        self.cmd = torch.where(m2, hist, self.cmd)
         self.pos = torch.where(m1, pos, self.pos)
         self.vel = torch.where(m1, vel, self.vel)
         self.quat = torch.where(m1, quat, self.quat)
@@ -361,7 +415,10 @@ class QuadSim:
         gyro_bias = bias[:, :3]
 
         self._hist = torch.cat((action.clamp(-1.0, 1.0)[:, None, :], self._hist[:, :-1]), 1)
-        setpoints = torch.bmm(self._delay_w, self._hist) * self._max_rate  # (N, substeps, 4)
+        if self._lat_dyn:
+            self._step_latency()
+        self.cmd = torch.bmm(self._delay_w, self._hist)
+        setpoints = self.cmd * self._max_rate  # (N, substeps, 4)
         rate_sp = setpoints[:, :, 1:].unbind(1)
         collective = (0.5 * setpoints[:, :, :1] + 0.5).unbind(1)
 
@@ -451,6 +508,24 @@ class QuadSim:
         self._force = force
         self._sensor = torch.cat((bias, noise[:, 3 * s : 3 * s + 6]), 1)
         self.last_path = torch.stack(path, 1)
+
+    def _step_latency(self):
+        """Move each env's latency one control step and rebuild the delay weights, keeping the commands in order."""
+        lat, ctr, lo, hi = self._lat.split(1, 1)
+        z = torch.randn(self.num_envs, 2, generator=self._gen_lat, device=self.device, dtype=self.dtype) * self.level
+        lat = torch.minimum(torch.maximum(torch.lerp(ctr, lat, self._lat_decay) + self._lat_kick * z[:, :1], lo), hi)
+        now = torch.minimum(torch.maximum(lat + self.params.latency_jitter * z[:, 1:], lo), hi)
+        self._lat = torch.cat((lat, ctr, lo, hi), 1)
+        self._lat_now = now
+        lat_sub = torch.round(now / self.h)
+        # Wanted: the newest command at least the latency old. Never one older than the command already applied.
+        want = torch.ceil((lat_sub - self._substep_idx) / self.substeps - 1e-4).clamp(0, self._hist_len - 1)
+        cur, ago = self._applied + 1, []
+        for k in range(self.substeps):
+            cur = torch.minimum(cur, want[:, k:k + 1])
+            ago.append(cur)
+        self._applied = cur
+        self._delay_w = (torch.cat(ago, 1)[:, :, None] == self._steps_ago).to(self.dtype)
 
     # ---------------------------------------------------------------- sensors
     @torch.no_grad()

@@ -470,6 +470,117 @@ def test_randomised_latency_distribution():
     assert ms.unique().numel() == 11
 
 
+WALK = dict(latency_walk=0.004, latency_jitter=0.002)
+
+
+def test_latency_walk_is_off_by_default_and_inert_at_level_zero():
+    p = QuadParams()
+    assert p.latency_walk == 0 and p.latency_jitter == 0 and not p.tw_range
+    gen = torch.Generator().manual_seed(4)
+    sims = [make(16, randomize=0.0, dtype=torch.float32, seed=2, **kw) for kw in ({}, dict(WALK, tw_range=(3.0, 10.0)))]
+    for _ in range(100):
+        u = torch.rand(16, 4, generator=gen) * 2 - 1
+        for s in sims:
+            s.step(u)
+    for k in ("pos", "vel", "quat", "omega", "motor", "voltage", "cmd"):
+        assert torch.equal(getattr(sims[0], k), getattr(sims[1], k)), k
+
+
+def test_dynamic_latency_path_matches_fixed_latency_when_it_does_not_move():
+    """The per-step rebuild of the delay weights must reproduce the reset-time weights exactly."""
+    gen = torch.Generator().manual_seed(5)
+    sims = [make(64, randomize=1.0, dtype=torch.float32, seed=7, **kw) for kw in ({}, dict(latency_walk=1e-9))]
+    assert torch.equal(sims[0].latency, sims[1].latency)
+    for _ in range(80):
+        u = torch.rand(64, 4, generator=gen) * 2 - 1
+        for s in sims:
+            s.step(u)
+        assert torch.equal(sims[0]._delay_w, sims[1]._delay_w)
+    assert torch.equal(sims[0].pos, sims[1].pos)
+
+
+def test_latency_walk_bounds_mean_and_movement():
+    sim = make(4000, randomize=1.0, dtype=torch.float32, **WALK)
+    trace = []
+    for _ in range(400):
+        sim.step(act(sim, sim.hover_action()))
+        trace.append(sim.latency_now[:, 0] * 1000)
+    ms = torch.stack(trace)                                    # (T, N)
+    assert ms.min() >= 10 - 1e-4 and ms.max() <= 30 + 1e-4
+    assert ms.mean().item() == pytest.approx(20, abs=0.3)       # symmetric draw and bounds about 20 ms
+    within = ms.std(0)                                          # it really moves during a flight ...
+    assert within.median() > 1.5 and within.median() < 6
+    step = (ms[1:] - ms[:-1]).std().item()                    # ... by sqrt(2 jitter^2 + walk kick^2) = 2.9 ms per step
+    assert 2.3 < step < 3.3
+    half = make(4000, randomize=0.5, dtype=torch.float32, **WALK)
+    for _ in range(50):
+        half.step(act(half, half.hover_action()))
+    assert half.latency_now.min() >= 0.015 - 1e-7 and half.latency_now.max() <= 0.025 + 1e-7
+
+
+def test_varying_latency_applies_commands_in_order():
+    """Each command carries its step number. Independent reference: at substep k of step t the command due is the newest one
+    issued at least the latency earlier, and a command older than the one already applied is never used again."""
+    n, s = 512, 5
+    sim = make(n, randomize=1.0, dtype=torch.float32, seed=11, latency_walk=0.006, latency_jitter=0.004, latency_tau=0.1)
+    applied, lat = [], []
+    for t in range(300):
+        a = act(sim, 0.0, (t + 1) / 1000)
+        sim.step(a)
+        applied.append(torch.round(sim.cmd[:, :, 1] * 1000).long() - 1)       # issue step of the command in force, -1 = initial
+        lat.append(torch.round(sim.latency_now[:, 0] / 0.002).long())          # whole substeps
+    applied, lat = torch.stack(applied), torch.stack(lat)                      # (T, N, s), (T, N)
+    seen = torch.full((n,), -1, dtype=torch.long)
+    expected = torch.empty_like(applied)
+    for t in range(300):
+        for k in range(s):
+            due = torch.div(t * s + k - lat[t], s, rounding_mode="floor")
+            seen = torch.maximum(seen, due.clamp(min=-1))
+            expected[t, :, k] = seen
+    assert torch.equal(applied, expected)
+    flat = applied.permute(1, 0, 2).reshape(n, -1)
+    assert (flat[:, 1:] >= flat[:, :-1]).all()
+    skips = (flat[:, 1:] - flat[:, :-1]).max()
+    assert skips >= 2                                          # latency drops do skip commands
+    holds = (lat[1:] > lat[:-1]).sum()
+    assert holds > 0
+
+
+def test_wide_thrust_to_weight():
+    p = QuadParams(tw_range=(3.0, 10.0))
+    sim = make(4000, z=1e4, randomize=1.0, tw_range=(3.0, 10.0), soc_range=(1.0, 1.0), **NO_DRAG, **CALM)
+    for _ in range(50):
+        sim.step(act(sim, 1.0))
+    v0 = sim.vel[:, 2]
+    sim.step(act(sim, 1.0))
+    twr = (sim.vel[:, 2] - v0) / 0.01 / G + 1
+    expected, _ = sustained_twr(p, sim.mass[:, 0], sim.kf[:, 0], sim.battery_r[:, 0], sim.soc[:, 0])
+    torch.testing.assert_close(twr, expected, rtol=3e-3, atol=0)
+    fresh = 4 * sim.kf[:, 0] * p.w_max**2 / (sim.mass[:, 0] * G)               # full throttle on a fresh nominal pack
+    assert fresh.min() >= 3.0 - 1e-3 and fresh.max() <= 10.0 + 1e-3
+    assert fresh.min() < 3.1 and fresh.max() > 9.7
+    assert (fresh < 6.0).float().mean().item() == pytest.approx(math.log(2) / math.log(10 / 3), abs=0.03)   # log-uniform
+    # battery resistance scales with the airframe's power, so sag changes T/W only as much as on the nominal quad
+    # (randomised resistance 27-40 mOhm around 30, and 1.5 % of the charge used)
+    assert (twr / fresh).min() > 0.85 and (twr / fresh).max() < 1.06
+
+
+@pytest.mark.parametrize("tw", [3.0, 10.0])
+def test_rate_loop_is_retuned_for_the_airframe(tw):
+    """A 3:1 and a 10:1 quad follow the same roll-rate step as the nominal one, as a tuned flight controller would."""
+    fixed = dict(rand_mass=0.0, rand_inertia=0.0, rand_inertia_axis=0.0, rand_drag=0.0, rand_gain=0.0,
+                 motor_tau_range=(0.03, 0.03), battery_r_range=(0.03, 0.03), soc_range=(1.0, 1.0), latency_range=(0.02, 0.02))
+    traces = []
+    for kw in (dict(), dict(tw_range=(tw, tw))):
+        sim = make(randomize=1.0, **CALM, **fixed, **kw)
+        tr = []
+        for _ in range(15):
+            sim.step(act(sim, sim.hover_action(), 0.25))
+            tr.append(sim.omega[0, 0] / 3.0)
+        traces.append(torch.stack(tr))
+    assert (traces[0] - traces[1]).abs().max() < 0.1
+
+
 # ------------------------------------------------------- reset, randomisation, sensors
 
 
@@ -615,3 +726,12 @@ def test_mps_matches_cpu():
     for _ in range(20):
         sim.step(torch.rand(512, 4, device="mps") * 2 - 1)
     assert torch.isfinite(sim.pos).all() and torch.isfinite(sim.voltage).all()
+
+
+def test_params_from_overrides():
+    from dronerl.physics import params_from
+    p = params_from(["latency_walk=0.004", "tw_range=3,10", "cells=4"])
+    assert p.latency_walk == 0.004 and p.tw_range == (3.0, 10.0) and p.cells == 4 and isinstance(p.cells, int)
+    assert params_from([]) == QuadParams()
+    with pytest.raises(AttributeError):
+        params_from(["no_such_field=1"])

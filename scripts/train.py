@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dronerl.env import EnvCfg, RaceEnv
 from dronerl.evaluate import evaluate
 from dronerl.ppo import PPO, ActorCritic, PPOCfg
+from dronerl.physics import params_from
 from dronerl.track import TrackCfg
 
 p = argparse.ArgumentParser()
@@ -28,6 +29,7 @@ p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gates")
 p.add_argument("--track", nargs="*", default=[], help="override TrackCfg fields, e.g. max_gates=8")
+p.add_argument("--phys", nargs="*", default=[], help="override QuadParams fields, e.g. latency_walk=0.004 latency_jitter=0.002 tw_range=3,10")
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
 a = p.parse_args()
 
@@ -48,7 +50,8 @@ ccfg = TrackCfg() if a.long else None
 for kv in a.track:
     k, v = kv.split("=")
     setattr(ccfg, k, type(getattr(ccfg, k))(float(v)))
-env = RaceEnv(a.envs, a.device, ecfg, ccfg, seed=a.seed)
+qp = params_from(a.phys)
+env = RaceEnv(a.envs, a.device, ecfg, ccfg, qp, seed=a.seed)
 env.set_curriculum(a.start_difficulty)
 env.retry_prob = a.retry
 net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item(), raw_from=env.raw_from, obst_enc=a.obst_enc).to(a.device)
@@ -72,7 +75,7 @@ ppo.obs, ppo.priv = env.observe()
 
 def save(path, **kw):
     torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty,
-                    env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), **kw), path + ".tmp")
+                    env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), phys=vars(qp), **kw), path + ".tmp")
     os.replace(path + ".tmp", path)
 
 
@@ -117,7 +120,7 @@ for it in range(1, a.iters + 1):
         sys.exit("memory limit reached")
     if it % a.eval_every == 0 or it == a.iters:
         save(os.path.join(out, "last.pt"), it=it)
-        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=ccfg)    # reported results use other seeds
+        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=ccfg, params=qp)    # reported results use other seeds
         score = e["success_rate"] - 0.05 * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:

@@ -4,7 +4,7 @@ import torch.nn as nn
 
 from .render import Renderer, fpv_camera_pose
 
-IMG, HFOV, UPTILT, FRAME_EVERY = 64, 110.0, 25.0, 2    # 64x64 px, 50 Hz camera on a 100 Hz policy
+IMG, HFOV, UPTILT, FRAME_EVERY = 96, 100.0, 25.0, 2    # 96x96 px (gate 1 is ~10 px wide from the start), 50 Hz camera on a 100 Hz policy
 VEC_DIM = 10                                           # gyro 3, accel 3, previous action 4
 AUX_DIM = 11                                           # gate centre (body) 3, gate normal (body) 3, velocity (body) 3, gravity z, passed gate 1
 
@@ -12,7 +12,7 @@ AUX_DIM = 11                                           # gate centre (body) 3, g
 class Sensors:
     """What the student may see: a one-frame-old camera image and IMU + previous action. Nothing privileged."""
 
-    def __init__(self, env, seed=0, appearance=1.0, supersample=2):
+    def __init__(self, env, seed=0, appearance=0.3, supersample=2):
         self.env, self.appearance = env, appearance
         self.r = Renderer(env.course.cfg, IMG, IMG, HFOV, env.device, seed=seed, supersample=supersample)
         self.reset_all()
@@ -62,7 +62,7 @@ class Student(nn.Module):
         super().__init__()
         self.hp = dict(hidden=hidden)
         c = lambda i, o, k=3: [nn.Conv2d(i, o, k, 2, k // 2), nn.ELU()]
-        self.cnn = nn.Sequential(*c(3, 32, 5), *c(32, 64), *c(64, 96), *c(96, 128), nn.Flatten(), nn.Linear(128 * 16, 256), nn.ELU())
+        self.cnn = nn.Sequential(*c(3, 32, 5), *c(32, 64), *c(64, 96), *c(96, 128), nn.Flatten(), nn.Linear(128 * (IMG // 16) ** 2, 256), nn.ELU())
         self.vec = nn.Sequential(nn.Linear(VEC_DIM, 64), nn.ELU())
         self.gru = nn.GRUCell(256 + 64, hidden)
         self.head = nn.Sequential(nn.Linear(hidden + 64, 256), nn.ELU(), nn.Linear(256, 4))
@@ -80,7 +80,7 @@ class Student(nn.Module):
 class StudentPolicy:
     """Same interface as the teacher: policy(env, obs) -> action. Ignores obs."""
 
-    def __init__(self, net, seed=99, appearance=1.0):
+    def __init__(self, net, seed=99, appearance=0.3):
         self.net, self.seed, self.app = net, seed, appearance
 
     def reset(self, env):

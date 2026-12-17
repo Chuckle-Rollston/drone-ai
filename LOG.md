@@ -27,3 +27,10 @@
 - Student plan: 64 px camera + gyro + previous actions, CNN + ~32-step memory, DAgger. Xing 2024 reports success strongly depends on history length.
 - Licences: only published constants used so far, no code copied. Avoid Agilicious code (restricted) and TU Delft icra2025 branch (GPL-3.0).
 - Env, PPO, evaluator, train script written; not yet run (waiting for physics + course).
+
+## 2026-12-17 18:04 - all modules in, stage 1 training started
+- Tests: physics 50, course 40, renderer 15, all passing.
+- Physics: explicit midpoint at 2 ms, 6:1 sustained thrust-to-weight (4.3-7.2 randomised), 20 ms latency, 30 ms motor lag.
+- Env + PPO measured at ~270k env steps/s with 8192 envs, ~3 GB total memory.
+- **Mistake:** run s1a was launched ~3 min before the last save of physics.py, so its exact physics version was unknown. Discarded (4 min lost; it had reached 75% success without obstacles) and restarted as s1b. Every run now stores its commit and a source copy in runs/<name>/src.
+- Known limits: no ground contact model, no propwash, battery/wind/noise levels are assumptions.

@@ -1,5 +1,5 @@
 """Stage 1: PPO on privileged state.  python scripts/train.py --name stage1"""
-import argparse, json, os, sys, time
+import argparse, json, os, shutil, subprocess, sys, time
 
 import psutil
 import torch
@@ -32,6 +32,10 @@ for kv in a.set:
     setattr(c, k, type(getattr(c, k))(float(v)))
 out = os.path.join("runs", a.name)
 os.makedirs(out, exist_ok=True)
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+shutil.copytree(os.path.join(root, "dronerl"), os.path.join(out, "src"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+git = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=root, capture_output=True, text=True).stdout.strip()
+print("commit", git, "args", vars(a), flush=True)
 env = RaceEnv(a.envs, a.device, ecfg, seed=a.seed)
 env.max_difficulty = a.start_difficulty
 net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item()).to(a.device)

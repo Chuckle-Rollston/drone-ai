@@ -1,0 +1,265 @@
+"""Replay videos: chase view with FPV inset, top-down map and text HUD.
+
+traj is a dict of CPU tensors for one episode sampled every DT seconds:
+    course        CourseState with N=1
+    pos(T,3) quat(T,4) vel(T,3) action(T,4) gates_passed(T,)
+    title         optional str shown in the HUD
+    cfg           optional CourseCfg (default CourseCfg())
+    cam_uptilt    optional FPV camera tilt in degrees (default 20)
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from types import SimpleNamespace
+
+import imageio_ffmpeg
+import numpy as np
+import torch
+import torch.nn.functional as F
+from PIL import Image, ImageDraw, ImageFont
+
+from .course import CourseCfg
+from .mathutils import quat_rotate
+from .render import BOX_COLORS, CYL_COLORS, GATE_COLORS, Renderer, fpv_camera_pose
+
+DT = 0.01
+CHASE_DIST, CHASE_UP, CHASE_HFOV, FPV_HFOV = 2.3, 0.75, 75.0, 90.0
+HOLD = 0.6                       # s, the last frame is held so the outcome can be read
+TEXT, MUTED, ACCENT = (240, 243, 247), (165, 175, 188), (255, 214, 64)
+PANEL = (16, 20, 27)
+_FIELDS = ("gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on")
+
+
+def _smooth(x, sigma_s):
+    """Zero-phase Gaussian smoothing over time (T,C), edges replicated."""
+    sigma = sigma_s / DT
+    half = int(3 * sigma)
+    k = torch.exp(-0.5 * (torch.arange(-half, half + 1) / sigma) ** 2)
+    y = F.pad(x.T[None], (half, half), mode="replicate")
+    return F.conv1d(y, (k / k.sum())[None, None].expand(x.shape[1], 1, -1), groups=x.shape[1])[0].T
+
+
+def _look_quat(d):
+    """Roll-free camera orientation whose optical axis points along d (K,3)."""
+    h = torch.atan2(d[:, 1], d[:, 0]) / 2
+    g = -torch.atan2(d[:, 2], d[:, :2].norm(dim=1)) / 2
+    return torch.stack((h.cos() * g.cos(), -h.sin() * g.sin(), h.cos() * g.sin(), h.sin() * g.cos()), -1)
+
+
+def chase_poses(pos, quat, vel):
+    """Camera behind the smoothed direction of travel, looking slightly ahead of the drone."""
+    fwd = quat_rotate(quat, torch.tensor([1.0, 0.0, 0.0]).expand_as(pos))
+    # the nose direction takes over when the drone is nearly stationary
+    heading = _smooth(vel[:, :2] + 0.7 * fwd[:, :2], 0.30)
+    heading = heading / heading.norm(dim=1, keepdim=True).clamp(min=1e-3)
+    base = _smooth(pos, 0.12)
+    cam = torch.cat((base[:, :2] - CHASE_DIST * heading, base[:, 2:] + CHASE_UP), 1)
+    cam[:, 2].clamp_(min=0.3)
+    target = torch.cat((base[:, :2] + 0.8 * heading, base[:, 2:] + 0.15), 1)
+    return cam, _look_quat(target - cam)
+
+
+class _Map:
+    """Top-down map, x to the right and y up. Static parts are drawn once."""
+
+    def __init__(self, course, cfg, pos, width, font):
+        self.lo, hi = cfg.bounds_lo, cfg.bounds_hi
+        self.k = width / (hi[0] - self.lo[0])
+        self.ss = 2                                   # supersampling for smooth lines
+        self.size = (width, round((hi[1] - self.lo[1]) * self.k))
+        self.hi_y = hi[1]
+        img = Image.new("RGB", (self.size[0] * self.ss, self.size[1] * self.ss), (30, 37, 46))
+        dr = ImageDraw.Draw(img)
+        w, h = img.size
+        for x in range(int(np.ceil(self.lo[0] / 5)) * 5, int(hi[0]) + 1, 5):
+            dr.line([self.px(x, self.lo[1]), self.px(x, hi[1])], fill=(48, 57, 69), width=1)
+        for y in range(int(np.ceil(self.lo[1] / 5)) * 5, int(hi[1]) + 1, 5):
+            dr.line([self.px(self.lo[0], y), self.px(hi[0], y)], fill=(48, 57, 69), width=1)
+        rgb = lambda c: tuple(int(255 * v) for v in c)
+        for i in range(course.cyl_r.shape[1]):
+            if course.cyl_on[0, i]:
+                (x, y), r = course.cyl_xy[0, i].tolist(), float(course.cyl_r[0, i])
+                dr.ellipse([self.px(x - r, y + r), self.px(x + r, y - r)], fill=rgb(CYL_COLORS[i % 4]))
+        for i in range(course.box_yaw.shape[1]):
+            if course.box_on[0, i]:
+                c, half = course.box_pos[0, i, :2], course.box_half[0, i, :2]
+                corners = [self._rot(c, course.box_yaw[0, i], sx * half[0], sy * half[1])
+                           for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+                dr.polygon([self.px(*p) for p in corners], fill=rgb(BOX_COLORS[i % 2]), outline=(150, 140, 130))
+        for i in range(2):
+            c, yaw = course.gate_pos[0, i], course.gate_yaw[0, i]
+            w2, col = cfg.gate_half + cfg.gate_border, rgb(GATE_COLORS[i])
+            a, b = self._rot(c, yaw, 0, w2), self._rot(c, yaw, 0, -w2)
+            dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
+            tip = [self._rot(c, yaw, 1.3, 0), self._rot(c, yaw, 0.6, 0.4), self._rot(c, yaw, 0.6, -0.4)]
+            dr.polygon([self.px(*p) for p in tip], fill=col)                        # required pass direction
+            dr.text(self.px(*self._rot(c, yaw, 0, w2 + 0.9)), str(i + 1), fill=col, font=font, anchor="mm")
+        self.trail = [self.px(*p) for p in pos[:, :2].tolist()]
+        dr.line(self.trail, fill=(88, 99, 114), width=self.ss)                      # whole flight, faint
+        self.base = img
+
+    @staticmethod
+    def _rot(c, yaw, dx, dy):
+        s, k = float(torch.sin(yaw)), float(torch.cos(yaw))
+        return float(c[0]) + k * float(dx) - s * float(dy), float(c[1]) + s * float(dx) + k * float(dy)
+
+    def px(self, x, y):
+        return ((x - self.lo[0]) * self.k * self.ss, (self.hi_y - y) * self.k * self.ss)
+
+    def draw(self, i, xy, yaw):
+        img = self.base.copy()
+        dr = ImageDraw.Draw(img)
+        if i > 0:
+            dr.line(self.trail[:i + 1], fill=ACCENT, width=2 * self.ss)
+        c = torch.as_tensor(xy)
+        dr.polygon([self.px(*self._rot(c, yaw, *p)) for p in ((0.95, 0), (-0.55, 0.55), (-0.25, 0), (-0.55, -0.55))],
+                   fill=(255, 255, 255))
+        return img.resize(self.size, Image.LANCZOS)
+
+
+def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
+    """Yield (height, width, 3) uint8 frames. ui scales text and insets relative to the frame height."""
+    if device is None:
+        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    cfg = traj.get("cfg") or CourseCfg()
+    uptilt = float(traj.get("cam_uptilt", 20.0))
+    pos, quat, vel, action = (traj[k].detach().float().cpu() for k in ("pos", "quat", "vel", "action"))
+    gates = traj["gates_passed"].cpu()
+    course = SimpleNamespace(**{k: getattr(traj["course"], k).cpu() for k in _FIELDS})
+    T = pos.shape[0]
+    cam, cam_q = chase_poses(pos, quat, vel)
+    fpv, fpv_q = fpv_camera_pose(pos, quat, uptilt)
+
+    # output frame times, linearly interpolated between simulation samples
+    n = max(1, int((T - 1) * DT * fps * slowmo) + 1)
+    s = (torch.arange(n) / (fps * slowmo * DT)).clamp(max=T - 1)
+    i0 = s.long().clamp(max=max(T - 2, 0))
+    i1, w = (i0 + 1).clamp(max=T - 1), (s - i0)[:, None]
+
+    def lerp(x):
+        a, b = x[i0], x[i1]
+        if x.shape[1] == 4:                           # quaternion: same hemisphere, renormalise
+            b = torch.where((a * b).sum(1, keepdim=True) < 0, -b, b)
+            return F.normalize(a + (b - a) * w, dim=1)
+        return a + (b - a) * w
+
+    p, q, speed = lerp(pos), lerp(quat), lerp(vel).norm(dim=1)
+    views = [lerp(x) for x in (cam, cam_q, fpv, fpv_q)]
+    fwd = quat_rotate(q, torch.tensor([1.0, 0.0, 0.0]).expand_as(p))
+    yaw = torch.atan2(fwd[:, 1], fwd[:, 0])
+    throttle = ((action[:, 0] + 1) / 2).clamp(0, 1)
+
+    k = height / 720 * ui
+    px = lambda v: max(1, round(v * k))
+    font, big, small = (ImageFont.load_default(px(v)) for v in (19, 26, 15))
+    m = px(16)
+    ss = 1 if device == "cpu" else 2                  # 2x2 supersampling
+    fw, fh = px(400) // 2 * 2, px(260) // 2 * 2
+    chase_r = Renderer(cfg, width, height, CHASE_HFOV, device, supersample=ss)
+    fpv_r = Renderer(cfg, fw, fh, FPV_HFOV, device, supersample=ss)
+    tmap = _Map(course, cfg, pos, px(456), ImageFont.load_default(px(17) * 2))
+    batch = max(1, min(8, 16_000_000 // (width * height * ss * ss)))
+    dev_course = SimpleNamespace(**{f: getattr(course, f).expand(batch, *getattr(course, f).shape[1:]).contiguous().to(device)
+                                    for f in _FIELDS})
+
+    def shoot(r, a, b, with_drone, idx):
+        extra = (p[idx].to(device), q[idx].to(device)) if with_drone else ()
+        rgb, _ = r.render(dev_course, a[idx].to(device), b[idx].to(device), *extra)
+        return rgb.cpu().numpy()
+
+    title = traj.get("title")
+
+    def label(dr, x, y, text):                        # small caption on a solid tab
+        box = dr.textbbox((x, y), text, font=small)
+        dr.rectangle([x, y, box[2] + px(8), y + px(22)], fill=PANEL)
+        dr.text((x + px(5), y + px(11)), text, fill=TEXT, font=small, anchor="lm")
+
+    for start in range(0, n, batch):
+        idx = torch.arange(start, start + batch).clamp(max=n - 1)      # padded, so every batch has the same shape
+        chase_im, fpv_im = shoot(chase_r, *views[:2], True, idx), shoot(fpv_r, *views[2:], False, idx)
+        for j in range(min(batch, n - start)):
+            f = start + j
+            t = int(s[f] + 1e-3)
+            img = Image.fromarray(chase_im[j])
+            dr = ImageDraw.Draw(img, "RGBA")
+
+            x0, y0 = width - m - fw, m                                  # FPV, top right
+            img.paste(Image.fromarray(fpv_im[j]), (x0, y0))
+            dr.rectangle([x0 - 2, y0 - 2, x0 + fw + 1, y0 + fh + 1], outline=PANEL, width=2)
+            label(dr, x0, y0, f"FPV CAMERA  (tilted up {uptilt:.0f}\N{DEGREE SIGN})")
+
+            mw, mh = tmap.size                                          # map, bottom right
+            x0, y0 = width - m - mw, height - m - mh
+            img.paste(tmap.draw(t, p[f].tolist()[:2], yaw[f]), (x0, y0))
+            dr.rectangle([x0 - 2, y0 - 2, x0 + mw + 1, y0 + mh + 1], outline=PANEL, width=2)
+            label(dr, x0, y0, "TOP VIEW  (5 m grid)")
+
+            rows = [("Time", f"{float(s[f]) * DT:.2f} s"), ("Speed", f"{float(speed[f]):.1f} m/s"),
+                    ("Height", f"{float(p[f, 2]):.1f} m"), ("Gates", f"{int(gates[t])} / 2"),
+                    ("Throttle", f"{100 * float(throttle[t]):.0f} %")]
+            pw, rh = px(230), px(29)
+            if title:
+                pw = max(pw, int(dr.textlength(title, font=font)) + px(28))
+            top = m + (px(34) if title else px(8))
+            dr.rectangle([m, m, m + pw, top + rh * len(rows) + px(22)], fill=PANEL + (205,))
+            if title:
+                dr.text((m + px(14), m + px(19)), title, fill=TEXT, font=font, anchor="lm")
+            for r, (name, val) in enumerate(rows):
+                y = top + rh * r + rh // 2
+                dr.text((m + px(14), y), name, fill=MUTED, font=font, anchor="lm")
+                fill = ACCENT if name == "Gates" and int(gates[t]) else TEXT
+                dr.text((m + pw - px(14), y), val, fill=fill, font=big if name == "Speed" else font, anchor="rm")
+            y = top + rh * len(rows) + px(4)                            # throttle bar
+            bar = pw - 2 * px(14)
+            dr.rectangle([m + px(14), y, m + px(14) + bar, y + px(8)], fill=(62, 70, 82))
+            dr.rectangle([m + px(14), y, m + px(14) + bar * float(throttle[t]), y + px(8)], fill=ACCENT)
+            label(dr, m, height - m - px(22), "CHASE VIEW" + (f"   {slowmo:g}x slow motion" if slowmo > 1 else ""))
+            frame = np.asarray(img)
+            yield frame
+    for _ in range(int(HOLD * fps)):
+        yield frame
+
+
+def _encode(frames, path, fps, size, crf):
+    out = imageio_ffmpeg.write_frames(str(path), size, fps=fps, codec="libx264", pix_fmt_out="yuv420p",
+                                      macro_block_size=2, quality=None,
+                                      output_params=["-crf", str(crf), "-preset", "medium", "-movflags", "+faststart"])
+    out.send(None)
+    try:
+        for f in frames:
+            out.send(np.ascontiguousarray(f))
+    finally:
+        out.close()
+
+
+def write_replay(traj, path, fps=50, slowmo=1.0, width=1280, height=720, device=None):
+    """Write an H.264 mp4 of one episode. slowmo=2 plays at half speed. Returns the path."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    _encode(_frames(traj, fps, slowmo, width, height, device), path, fps, (width, height), crf=19)
+    return path
+
+
+def write_gif(traj, path, fps=20, slowmo=1.0, width=640, max_mb=9.5, device=None):
+    """Write an animated GIF, shrinking it until it is below max_mb. Returns the path.
+
+    GIF delays are whole hundredths of a second, so use an fps that divides 100 (10, 20, 25, 50).
+    """
+    path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    height = round(width * 9 / 16 / 2) * 2
+    with tempfile.TemporaryDirectory() as tmp:
+        mp4 = os.path.join(tmp, "a.mp4")
+        _encode(_frames(traj, fps, slowmo, width, height, device, ui=1.3), mp4, fps, (width, height), crf=12)
+        w = width
+        for _ in range(8):
+            vf = (f"scale={w}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];"
+                  "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle")
+            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", mp4, "-filter_complex", vf,
+                            "-loop", "0", path], check=True)
+            mb = os.path.getsize(path) / 1e6
+            if mb <= max_mb:
+                return path
+            w = int(w * min(0.9, (max_mb / mb) ** 0.5)) // 2 * 2
+    raise RuntimeError(f"could not get {path} below {max_mb} MB; shorten the clip or lower fps")

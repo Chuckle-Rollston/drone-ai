@@ -1,4 +1,5 @@
-"""Vectorised two-gate racing environment (state-based observations, auto-reset)."""
+"""Vectorised gate racing environment (state-based observations, auto-reset). The course is the two-gate one, or a long
+track when course_cfg is a TrackCfg; both give observations of the same size and meaning."""
 from dataclasses import dataclass
 
 import torch
@@ -6,12 +7,16 @@ import torch
 from .course import Course, CourseCfg
 from .mathutils import quat_from_euler, quat_to_mat
 from .physics import QuadParams, QuadSim
+from .track import Track, TrackCfg
 
 
 @dataclass
 class EnvCfg:
     dt: float = 0.01
     max_steps: int = 1000          # 10 s
+    steps_per_gate: int = 250      # long tracks: the limit is this per gate plus 5 s
+    bank_size: int = 16384         # long tracks: layouts held ready for training resets
+    bank_steps: int = 2400         # ... and renewed after this many steps
     # Success = both gates, then a controlled recovery: at least finish_steps after gate 2, slow and clear of the ground.
     # (Ending 0.5 s after gate 2 regardless of state taught the policy to dive through and crash just afterwards.)
     finish_steps: int = 50
@@ -38,7 +43,7 @@ class EnvCfg:
     push_dw: float = 3.0           # rad/s
 
 
-STAT_NAMES = ["episodes", "success", "gate1", "gate2", "crash", "miss", "timeout", "lap_sum", "ret_sum", "len_sum", "top_speed_sum", "hard_episodes", "hard_success"]
+STAT_NAMES = ["episodes", "success", "gate1", "gate2", "crash", "miss", "timeout", "lap_sum", "ret_sum", "len_sum", "top_speed_sum", "hard_episodes", "hard_success", "passed_sum", "goal_sum"]
 HIST = 4  # previous actions in the observation, covers the actuation latency
 
 
@@ -47,7 +52,9 @@ class RaceEnv:
         self.n, self.device = num_envs, torch.device(device)
         self.cfg = cfg or EnvCfg()
         self.sim = QuadSim(num_envs, device, params or QuadParams(), dt=self.cfg.dt, seed=seed)
-        self.course = Course(num_envs, device, course_cfg or CourseCfg(), seed=seed + 1)
+        self.long = isinstance(course_cfg, TrackCfg)
+        self.course = (Track if self.long else Course)(num_envs, device, course_cfg or CourseCfg(), seed=seed + 1)
+        self.ticks = 0
         self.gen = torch.Generator(device=self.device)
         self.gen.manual_seed(seed + 2)
         self.auto_reset = auto_reset
@@ -58,6 +65,7 @@ class RaceEnv:
         self.retry = torch.zeros(n, dtype=torch.bool, device=d)
         self.fixed_difficulty = None   # evaluation: every env at this level
         self.next_gate = torch.zeros(n, dtype=torch.long, device=d)
+        self.goal = self.course.goal()
         self.steps = torch.zeros(n, dtype=torch.long, device=d)
         self.since_g2 = torch.zeros(n, dtype=torch.long, device=d)
         self.hist = torch.zeros(n, HIST, 4, device=d)
@@ -78,6 +86,13 @@ class RaceEnv:
     def set_curriculum(self, difficulty):
         self.max_difficulty = difficulty
         self.crash_scale = 0.25 + 0.75 * min(1.0, difficulty / max(self.cfg.crash_ramp, 1e-6))
+        if self.long and self.auto_reset:
+            self.renew_bank()
+
+    def renew_bank(self):
+        k = self.cfg.bank_size
+        u = self._rand(k)
+        self.course.build_bank(torch.where(self._rand(k) < 0.5, torch.ones_like(u), u) * self.max_difficulty)
 
     def _rand(self, *shape):
         return torch.rand(*shape, device=self.device, generator=self.gen)
@@ -86,6 +101,8 @@ class RaceEnv:
         n = self.n
         if self.fixed_difficulty is not None:
             lvl = torch.full((n,), float(self.fixed_difficulty), device=self.device)
+        elif self.long and self.course.bank is not None:
+            lvl = self.course.pick()
         else:
             u = self._rand(n)
             lvl = torch.where(self._rand(n) < 0.5, torch.ones_like(u), u) * self.max_difficulty
@@ -96,6 +113,7 @@ class RaceEnv:
         self.level = torch.where(mask & ~again, lvl, self.level)
         self.course.reset(mask & ~again, self.level)
         st = self.course.state
+        self.goal = self.course.goal()
         r = self._rand(n, 7) * 2 - 1
         amp = 0.3 + 0.7 * self.level
         quat = quat_from_euler(r[:, 0] * 0.2 * amp, r[:, 1] * 0.2 * amp, st.start_yaw + r[:, 2] * 0.3 * amp)
@@ -113,8 +131,17 @@ class RaceEnv:
         self.top_speed = torch.where(mask, zf, self.top_speed)
 
     def _targets(self):
-        """Centres (N,4,3) and yaws (N,4): gate 1, gate 2 and two virtual points straight beyond gate 2."""
+        """Centres (N,G+2,3) and yaws (N,G+2): the gates in order, then two virtual points straight beyond the last one."""
         st = self.course.state
+        if self.long:
+            n, G = self.goal[:, None], st.gate_yaw.shape[1]
+            k = torch.arange(G + 2, device=self.device)[None]
+            i = torch.minimum(k, n - 1)
+            yaw = st.gate_yaw.gather(1, i)
+            past = (k - n + 1).clamp(min=0)
+            away = torch.where(past > 0, self.cfg.virtual_dist + 2.0 * (past - 1), 0.0)[..., None]
+            dirn = torch.stack([yaw.cos(), yaw.sin(), torch.zeros_like(yaw)], -1)
+            return st.gate_pos.gather(1, i[..., None].expand(-1, -1, 3)) + away * dirn, yaw
         y2 = st.gate_yaw[:, 1]
         dirn = torch.stack([torch.cos(y2), torch.sin(y2), torch.zeros_like(y2)], -1)
         v1 = st.gate_pos[:, 1] + dirn * self.cfg.virtual_dist
@@ -122,7 +149,7 @@ class RaceEnv:
         return pos, torch.cat([st.gate_yaw, y2[:, None], y2[:, None]], 1)
 
     def observe(self):
-        s, st = self.sim, self.course.state
+        s, st = self.sim, self.course.window(self.next_gate)
         R = quat_to_mat(s.quat)                       # body -> world
         wb = lambda v: torch.matmul(v, R)             # (N,K,3) world vectors -> body (v^T R)
         tpos, tyaw = self._targets()
@@ -135,7 +162,7 @@ class RaceEnv:
         cw = torch.stack([c[..., 0:1] - sy * k[:, 1], c[..., 1:2] + cy * k[:, 1], c[..., 2:3] + k[:, 2]], -1)  # (N,2,4,3)
         corners = wb((cw - s.pos[:, None, None]).reshape(self.n, 8, 3)).reshape(self.n, -1) / 10
         vel = wb(s.vel[:, None])[:, 0] / 10
-        oo = self.course.obstacle_obs(s.pos)          # (N,M,4)
+        oo = self.course.obstacle_obs(s.pos, st)      # (N,M,4)
         on = torch.cat([st.cyl_on, st.box_on], 1).float()
         ctr = torch.cat([torch.cat([st.cyl_xy, st.cyl_h[..., None] / 2], -1), st.box_pos], 1)
         ext = torch.cat([torch.stack([st.cyl_r, st.cyl_r, st.cyl_h / 2], -1), st.box_half], 1)
@@ -144,11 +171,22 @@ class RaceEnv:
         cen = wb(ctr - s.pos[:, None]) / 10
         obst = (torch.cat([near, clear, cen, ext], -1) * on[..., None]).reshape(self.n, -1)
         w_nom = s.params.w_max
+        phase = (2 - (self.goal - ng)).clamp(min=0)   # 0: more gates after the next one, 1: the next is the last, 2: all passed
+        pos, Ro, wind, clock = s.pos, R, s.wind, self.steps / self.cfg.max_steps
+        if self.long:                                 # a frame fixed to the current leg instead of the world
+            org, th = self.course.frame(ng)
+            c_, s_ = th.cos(), th.sin()
+            z, o = torch.zeros_like(th), torch.ones_like(th)
+            W = torch.stack([c_, s_, z, -s_, c_, z, z, z, o], -1).view(-1, 3, 3)
+            turn = lambda v: torch.matmul(W, v[..., None])[..., 0]
+            pos = turn(torch.cat([s.pos[:, :2] - org, s.pos[:, 2:]], 1))
+            Ro, wind = torch.matmul(W, R), turn(s.wind)
+            clock = (self.goal - ng) / 10             # the critic needs the gates still to come, not the time
         obs = torch.cat([
-            s.pos / 10, vel, R.reshape(self.n, 9), s.omega / 10, s.motor / w_nom,
+            pos / 10, vel, Ro.reshape(self.n, 9), s.omega / 10, s.motor / w_nom,
             self.hist.reshape(self.n, -1), corners,
-            torch.nn.functional.one_hot(ng, 3).float(), obst, on], 1)
-        priv = torch.cat([obs, s.wind / 5, self.steps[:, None] / self.cfg.max_steps,
+            torch.nn.functional.one_hot(phase, 3).float(), obst, on], 1)
+        priv = torch.cat([obs, wind / 5, clock[:, None],
                           self.since_g2[:, None] / self.cfg.finish_steps, self.level[:, None]], 1)
         self.raw_from = obs.shape[1] - 3 - obst.shape[1] - on.shape[1]   # one-hot and obstacle features: already scaled
         return obs, priv
@@ -170,20 +208,21 @@ class RaceEnv:
         dist = d1.norm(dim=1)
         progress = (tgt - prev).norm(dim=1) - dist
         self.steps = self.steps + 1
-        recovering = self.next_gate == 2       # no progress reward past gate 2, only braking
+        recovering = self.next_gate == self.goal   # no progress reward past the last gate, only braking
         speed = s.vel.norm(dim=1)
         progress = torch.where(recovering, c.k_brake * (prev_speed - speed), c.k_progress * progress)
-        done2 = passed & (self.next_gate == 1)
+        done2 = passed & (self.next_gate == self.goal - 1)
         self.lap = torch.where(done2, self.steps * c.dt, self.lap)
         self.next_gate = self.next_gate + passed.long()
-        self.since_g2 = self.since_g2 + (self.next_gate == 2).long()
+        self.since_g2 = self.since_g2 + (self.next_gate == self.goal).long()
         fail = crashed | missed
         success = (self.since_g2 >= c.finish_steps) & (speed < c.finish_speed) & (s.pos[:, 2] > c.finish_alt) & ~fail
-        timeout = (self.steps >= c.max_steps) & ~fail & ~success
+        limit = self.goal * c.steps_per_gate + 500 if self.long else c.max_steps
+        timeout = (self.steps >= limit) & ~fail & ~success
         R = quat_to_mat(s.quat)
         axis = torch.matmul(R, self.cam_axis)
         cosv = (axis * d1).sum(1) / dist.clamp(min=0.3)
-        off_axis = (1 - cosv / self.cos_free).clamp(0, 1.5) * (self.next_gate < 2).float()
+        off_axis = (1 - cosv / self.cos_free).clamp(0, 1.5) * (self.next_gate < self.goal).float()
         rew = (progress + c.r_gate * passed.float() + c.r_finish * success.float()
                - c.r_time - c.r_crash * self.crash_scale * fail.float()
                - c.k_smooth * self.crash_scale * (a - self.hist[:, 0]).square().sum(1)
@@ -196,13 +235,16 @@ class RaceEnv:
         f = done.float()
         hard = f * (self.level >= self.max_difficulty - 1e-4) * ~self.retry    # the curriculum is judged on its hardest level only
         self.stats = self.stats + torch.stack([
-            f.sum(), success.float().sum(), (f * (self.next_gate >= 1)).sum(), (f * (self.next_gate >= 2)).sum(),
+            f.sum(), success.float().sum(), (f * (self.next_gate >= 1)).sum(), (f * (self.next_gate >= self.goal)).sum(),
             crashed.float().sum(), (missed & ~crashed).float().sum(), timeout.float().sum(),
             (success.float() * self.lap).sum(), (f * self.ret).sum(), (f * self.steps).sum(), (f * self.top_speed).sum(),
-            hard.sum(), (hard * success).sum()])
+            hard.sum(), (hard * success).sum(), (f * self.next_gate).sum(), (f * self.goal).sum()])
         info = dict(success=success, crashed=crashed, missed=missed & ~crashed, timeout=timeout, passed=passed,
-                    lap=self.lap, reason=out["reason"], steps=self.steps, top_speed=self.top_speed)
+                    lap=self.lap, gates=self.next_gate, goal=self.goal, reason=out["reason"], steps=self.steps, top_speed=self.top_speed)
         if self.auto_reset:
+            self.ticks += 1
+            if self.long and self.course.bank is not None and self.ticks % c.bank_steps == 0:
+                self.renew_bank()
             self.reset_mask(done, fail)
         obs, priv = self.observe()
         return obs, priv, rew, done, timeout, info
@@ -214,4 +256,7 @@ class RaceEnv:
         return dict(episodes=v["episodes"], success=v["success"] / e, gate1=v["gate1"] / e, gate2=v["gate2"] / e,
                     crash=v["crash"] / e, miss=v["miss"] / e, timeout=v["timeout"] / e, lap=v["lap_sum"] / k,
                     ret=v["ret_sum"] / e, ep_len=v["len_sum"] / e, top_speed=v["top_speed_sum"] / e,
-                    hard_episodes=v["hard_episodes"], hard_success=v["hard_success"] / max(v["hard_episodes"], 1))
+                    hard_episodes=v["hard_episodes"], hard_success=v["hard_success"] / max(v["hard_episodes"], 1),
+                    gates=v["passed_sum"] / e, gate_share=v["passed_sum"] / max(v["goal_sum"], 1),
+                    # chance of getting through one more gate: gates passed / gates attempted (the recovery counts as part of the last)
+                    per_gate=v["passed_sum"] / max(v["passed_sum"] + v["crash"] + v["miss"] + v["timeout"], 1))

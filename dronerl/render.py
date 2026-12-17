@@ -190,7 +190,7 @@ def _trace(packed, layout, u, v, pix, geom):
 
     # --- gates: outer box minus square tunnel
     h_out = h_in + border
-    for i in range(2):
+    for i in range(gate_yaw.shape[1]):
         og, dg, lg = yaw_frame(gate_yaw[:, i], gate_pos[:, i])
         inv = tuple(_inv(x) for x in dg)
         c = tuple(-p * q for p, q in zip(og, inv))
@@ -215,7 +215,11 @@ def _trace(packed, layout, u, v, pix, geom):
         rim = torch.maximum(hy.abs(), hz.abs()) < h_in + 0.22 * border
         hatch = torch.floor((hy + hz) * 5.0)
         hatch = (hatch - 2 * torch.floor(hatch * 0.5)) * 0.45 + 0.12
-        base = rgb_of(app["gate"][:, i])
+        if "gate_last" in app:                                  # long track: the finish gate has the second colour
+            k = app["gate_last"][:, i, None]
+            base = rgb_of(app["gate"][:, 0] * (1 - k) + app["gate"][:, 1] * k)
+        else:
+            base = rgb_of(app["gate"][:, i])
         front = tuple(torch.where(rim, 0.95, b) for b in base)
         is_back = on_x & (dg[0] < 0)
         # the frame is partly self-lit (racing gates are bright fabric or LED), so it never goes black in shade
@@ -339,6 +343,8 @@ class Renderer:
             tensors = dict(cam_pos=cam_pos, cam_quat=cam_quat)
             for k in ("gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on"):
                 tensors[k] = getattr(s, k)
+            if getattr(s, "gate_last", None) is not None:
+                tensors["gate_last"] = s.gate_last
             tensors.update(self.appearance)
             if drone_pos is not None:
                 tensors.update(drone_pos=drone_pos, drone_quat=drone_quat)

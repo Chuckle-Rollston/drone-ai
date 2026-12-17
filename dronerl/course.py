@@ -204,7 +204,11 @@ class Course:
     # ------------------------------------------------------------------ checks
     def check(self, path: torch.Tensor, next_gate: torch.Tensor) -> dict[str, torch.Tensor]:
         """path (N,K>=2,3) consecutive positions, next_gate (N,) in {0,1,2}. See the module docstring for the rules."""
-        cfg, st, r = self.cfg, self.state, self.cfg.drone_radius
+        return self._check(path, self.state, next_gate.clamp(max=1), (next_gate - 1).clamp(min=0), next_gate < 2, next_gate == 1)
+
+    def _check(self, path, st, g, h, active, has_prev):
+        """g, h: indices into st of the next gate and the one before it. active: gates remain. has_prev: h may be left backwards."""
+        cfg, r = self.cfg, self.cfg.drone_radius
         N, K, _ = path.shape
         inner, outer = cfg.gate_half, cfg.gate_half + cfg.gate_border
 
@@ -237,12 +241,9 @@ class Course:
         oob = ~inside.flatten(1).all(1)
 
         # ---- gate logic on the exact segments, for the next gate (g) and the one before it (h)
-        g = next_gate.clamp(max=1)[:, None]
-        h = (next_gate - 1).clamp(min=0)[:, None]
-        idx = torch.cat((g, h), 1)
+        idx = torch.stack((g, h), 1)
         gp = st.gate_pos.gather(1, idx[..., None].expand(-1, -1, 3))
         X, Y, Z = self._to_gate(path[:, :, None], gp[:, None], cg.gather(1, idx)[:, None], sg.gather(1, idx)[:, None])
-        active = next_gate < 2
 
         x0, x1 = X[:, :-1, 0], X[:, 1:, 0]
         up, down = (x0 < 0) & (x1 >= 0), (x0 >= 0) & (x1 < 0)
@@ -261,7 +262,7 @@ class Course:
         off = -(cfg.gate_depth / 2 + r)
         yb, zb = self._at_plane(X[..., 1], Y[..., 1], Z[..., 1], off)
         back_out = (X[:, :-1, 1] >= off) & (X[:, 1:, 1] < off) & (torch.maximum(yb.abs(), zb.abs()) < inner)
-        backwards = (first & ev_back).any(1) | (back_out.any(1) & (next_gate == 1))
+        backwards = (first & ev_back).any(1) | (back_out.any(1) & has_prev)
         behind = (X[..., 0] > cfg.miss_overshoot).any(1)
 
         crashed = hit_gate | hit_cyl | hit_box | ground | oob
@@ -292,11 +293,19 @@ class Course:
         return dx * dx + oy * oy + oz * oz + hole * hole
 
     # ------------------------------------------------------------------ observation
-    def obstacle_obs(self, pos: torch.Tensor) -> torch.Tensor:
+    def goal(self):
+        """Number of gates on each course (N,)."""
+        return torch.full((self.num_envs,), 2, dtype=torch.long, device=self.device)
+
+    def window(self, next_gate) -> CourseState:
+        """The part of the course that the observation describes: here all of it."""
+        return self.state
+
+    def obstacle_obs(self, pos: torch.Tensor, st: CourseState | None = None) -> torch.Tensor:
         """(N,C+B,4), cylinders then boxes: world vector from pos to the closest surface point, then the signed
         distance from the point pos (the drone radius is NOT subtracted; negative inside). |vector| == |distance|.
         Cylinders have no bottom face (they stand on the ground). Off: vector (far,0,0), distance far."""
-        st, p = self.state, pos[:, None]
+        st, p = st or self.state, pos[:, None]
         # cylinders
         e = p[..., :2] - st.cyl_xy
         rho = e.norm(dim=-1)

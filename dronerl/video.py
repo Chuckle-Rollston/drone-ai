@@ -30,6 +30,7 @@ HOLD = 0.6                       # s, the last frame is held so the outcome can 
 TEXT, MUTED, ACCENT = (240, 243, 247), (165, 175, 188), (255, 214, 64)
 PANEL = (16, 20, 27)
 _FIELDS = ("gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on")
+_LONG = ("n_gates", "gate_last")      # only long tracks have these
 
 
 def _smooth(x, sigma_s):
@@ -66,6 +67,13 @@ class _Map:
 
     def __init__(self, course, cfg, pos, width, font):
         self.lo, hi = cfg.bounds_lo, cfg.bounds_hi
+        n = int(course.n_gates[0]) if hasattr(course, "n_gates") else course.gate_yaw.shape[1]
+        if hasattr(course, "n_gates"):                # long track: crop the arena to the course, at least 16:9
+            pts = torch.cat((course.gate_pos[0, :n, :2], pos[:, :2]))
+            a, b = pts.amin(0) - 5, pts.amax(0) + 5
+            mid, w2 = (a + b) / 2, (b - a) / 2
+            w2 = torch.stack((torch.maximum(w2[0], w2[1]), torch.maximum(w2[1], w2[0] * 0.5625)))
+            self.lo, hi = (mid - w2).tolist(), (mid + w2).tolist()
         self.k = width / (hi[0] - self.lo[0])
         self.ss = 2                                   # supersampling for smooth lines
         self.size = (width, round((hi[1] - self.lo[1]) * self.k))
@@ -88,9 +96,9 @@ class _Map:
                 corners = [self._rot(c, course.box_yaw[0, i], sx * half[0], sy * half[1])
                            for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
                 dr.polygon([self.px(*p) for p in corners], fill=rgb(BOX_COLORS[i % 2]), outline=(150, 140, 130))
-        for i in range(2):
+        for i in range(n):
             c, yaw = course.gate_pos[0, i], course.gate_yaw[0, i]
-            w2, col = cfg.gate_half + cfg.gate_border, rgb(GATE_COLORS[i])
+            w2, col = cfg.gate_half + cfg.gate_border, rgb(GATE_COLORS[int(i == n - 1)])
             a, b = self._rot(c, yaw, 0, w2), self._rot(c, yaw, 0, -w2)
             dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
             tip = [self._rot(c, yaw, 1.3, 0), self._rot(c, yaw, 0.6, 0.4), self._rot(c, yaw, 0.6, -0.4)]
@@ -127,7 +135,8 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
     uptilt = float(traj.get("cam_uptilt", 20.0))
     pos, quat, vel, action = (traj[k].detach().float().cpu() for k in ("pos", "quat", "vel", "action"))
     gates = traj["gates_passed"].cpu()
-    course = SimpleNamespace(**{k: getattr(traj["course"], k).cpu() for k in _FIELDS})
+    course = SimpleNamespace(**{k: getattr(traj["course"], k).cpu() for k in _FIELDS + (_LONG if hasattr(traj["course"], "n_gates") else ())})
+    n_gates = int(course.n_gates[0]) if hasattr(course, "n_gates") else 2
     T = pos.shape[0]
     cam, cam_q = chase_poses(pos, quat, vel)
     fpv, fpv_q = fpv_camera_pose(pos, quat, uptilt)
@@ -162,7 +171,7 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
     tmap = _Map(course, cfg, pos, px(456), ImageFont.load_default(px(17) * 2))
     batch = max(1, min(8, 16_000_000 // (width * height * ss * ss)))
     dev_course = SimpleNamespace(**{f: getattr(course, f).expand(batch, *getattr(course, f).shape[1:]).contiguous().to(device)
-                                    for f in _FIELDS})
+                                    for f in vars(course)})
 
     def shoot(r, a, b, with_drone, idx):
         extra = (p[idx].to(device), q[idx].to(device)) if with_drone else ()
@@ -197,7 +206,7 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
             label(dr, x0, y0, "TOP VIEW  (5 m grid)")
 
             rows = [("Time", f"{float(s[f]) * DT:.2f} s"), ("Speed", f"{float(speed[f]):.1f} m/s"),
-                    ("Height", f"{float(p[f, 2]):.1f} m"), ("Gates", f"{int(gates[t])} / 2"),
+                    ("Height", f"{float(p[f, 2]):.1f} m"), ("Gates", f"{int(gates[t])} / {n_gates}"),
                     ("Throttle", f"{100 * float(throttle[t]):.0f} %")]
             pw, rh = px(230), px(29)
             if title:

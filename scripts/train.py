@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dronerl.env import EnvCfg, RaceEnv
 from dronerl.evaluate import evaluate
 from dronerl.ppo import PPO, ActorCritic, PPOCfg
+from dronerl.track import TrackCfg
 
 p = argparse.ArgumentParser()
 p.add_argument("--name", required=True)
@@ -25,6 +26,8 @@ p.add_argument("--final-std", type=float, default=0.0, help="anneal the action s
 p.add_argument("--critic-warmup", type=int, default=0, help="iterations that train only the critic (use after behaviour cloning)")
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
+p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gates")
+p.add_argument("--track", nargs="*", default=[], help="override TrackCfg fields, e.g. max_gates=8")
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
 a = p.parse_args()
 
@@ -41,7 +44,11 @@ root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 shutil.copytree(os.path.join(root, "dronerl"), os.path.join(out, "src"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 git = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=root, capture_output=True, text=True).stdout.strip()
 print("commit", git, "args", vars(a), flush=True)
-env = RaceEnv(a.envs, a.device, ecfg, seed=a.seed)
+ccfg = TrackCfg() if a.long else None
+for kv in a.track:
+    k, v = kv.split("=")
+    setattr(ccfg, k, type(getattr(ccfg, k))(float(v)))
+env = RaceEnv(a.envs, a.device, ecfg, ccfg, seed=a.seed)
 env.set_curriculum(a.start_difficulty)
 env.retry_prob = a.retry
 net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item(), raw_from=env.raw_from, obst_enc=a.obst_enc).to(a.device)
@@ -54,7 +61,7 @@ if a.resume:
     if "opt" in ck and not missing.missing_keys:
         ppo.opt.load_state_dict(ck["opt"])
         ppo.lr = ck["lr"]
-    env.set_curriculum(max(a.start_difficulty, ck.get("difficulty", 0.0)))
+    env.set_curriculum(a.start_difficulty if a.long else max(a.start_difficulty, ck.get("difficulty", 0.0)))
 env.reset_mask(torch.ones(a.envs, dtype=torch.bool, device=env.device))
 ppo.obs, ppo.priv = env.observe()
 
@@ -92,7 +99,7 @@ for it in range(1, a.iters + 1):
     log.write(json.dumps(row) + "\n")
     log.flush()
     if it % 10 == 0:
-        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} succ {s['success']:.3f} hard {s['hard_success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} "
+        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} succ {s['success']:.3f} hard {s['hard_success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} " + (f"per-gate {s['per_gate']:.4f} gates {s['gates']:.1f} " if a.long else "") +
               f"to {s['timeout']:.3f} lap {s['lap']:.2f} vmax {s['top_speed']:.1f} ret {s['ret']:.1f} std {m['std']:.2f} lr {m['lr']:.1e} kl {m['kl']:.3f} "
               f"vl {m['v_loss']:.3f} sps {row['sps']} rss {rss:.1f} gpu {gpu:.1f}", flush=True)
     if not all(x == x for x in m.values()):
@@ -102,8 +109,8 @@ for it in range(1, a.iters + 1):
         sys.exit("memory limit reached")
     if it % a.eval_every == 0 or it == a.iters:
         save(os.path.join(out, "last.pt"), it=it)
-        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg)    # reported results use other seeds
-        score = e["success_rate"] - 0.05 * (e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
+        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=ccfg)    # reported results use other seeds
+        score = e["success_rate"] - 0.05 * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:
             best = score

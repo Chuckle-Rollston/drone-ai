@@ -106,3 +106,7 @@
 - checkpoints/teacher.pt (s1k): 10,000 fresh episodes over two seeds at full difficulty: 96.0% success, 4.0% crash (95.7% and 96.2%), lap avg 1.73 s, best 1.25 s, max speed 29 m/s. Rates saturated 6% of steps, action change 0.032 per step.
 - Remaining failures split about evenly between gate frame, cylinders and boxes.
 - s1v (camera-friendly fine-tune) running.
+
+## 2026-12-17 23:34 - check-in: camera-friendly teacher works, distillation queued
+- s1v (iteration ~710 of 1200): next gate inside the camera view 92% of the time at 45 deg tilt (was 71%), same lap time ~1.74 s. Success 90.9% on 1000 episodes mid-run.
+- Distillation at 96 px smoke-tested; s2a queued to start when s1v ends.

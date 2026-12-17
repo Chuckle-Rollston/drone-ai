@@ -49,9 +49,15 @@ def sign_ink(i):
 
 
 def fpv_camera_pose(pos, quat, uptilt_deg, offset=(0.0, 0.0, 0.0)):
-    """Camera rigidly mounted on the drone, pitched up by uptilt_deg. `offset` is the mount point in the body frame."""
-    half = math.radians(uptilt_deg) / 2
-    tilt = torch.tensor([math.cos(half), 0.0, -math.sin(half), 0.0], device=quat.device, dtype=quat.dtype)
+    """Camera rigidly mounted on the drone, pitched up by uptilt_deg. `offset` is the mount point in the body frame.
+    uptilt_deg is a number, or a tensor (N,) for a different tilt per env."""
+    if torch.is_tensor(uptilt_deg):
+        half = torch.deg2rad(uptilt_deg.to(quat.dtype)) / 2
+        z = torch.zeros_like(half)
+        tilt = torch.stack([torch.cos(half), z, -torch.sin(half), z], -1)
+    else:
+        half = math.radians(uptilt_deg) / 2
+        tilt = torch.tensor([math.cos(half), 0.0, -math.sin(half), 0.0], device=quat.device, dtype=quat.dtype)
     cam_quat = quat_mul(quat, tilt.expand_as(quat))
     if any(offset):
         off = torch.tensor(offset, device=pos.device, dtype=pos.dtype)
@@ -122,6 +128,9 @@ def _trace(packed, layout, u, v, pix, geom):
     e = lambda x: x[:, None, None]                              # (N,) -> (N,1,1)
     rgb_of = lambda x: tuple(e(x[:, i]) for i in range(3))      # (N,3) -> colour triple
     fwd, left, up = _axes(cam_quat)
+    if "fov" in app:                                            # per-env lens: scale the image plane, tan(hfov/2) / tan(hfov0/2)
+        k = e(app["fov"][:, 0])
+        u, v, pix = u * k, v * k, pix * k
     o = tuple(e(cam_pos[:, i]) for i in range(3))
     d = tuple(fwd[i] + left[i] * u + up[i] * v for i in range(3))
     d = tuple(torch.where(x.abs() < 1e-7, 1e-7, x) for x in d)  # axis-parallel rays: keep sign(d) and 1/d consistent
@@ -332,6 +341,20 @@ class Renderer:
             haze=torch.tensor(0.008), gain=torch.tensor(1.0))
         self.default_appearance = {k: x[None].float().to(self.device) for k, x in default.items()}
         self.appearance = dict(self.default_appearance)
+        self.hfov = float(hfov_deg)
+        self.fov_scale = None        # (N,) after set_fov(); None = every env has the lens given here
+
+    def set_fov(self, hfov_deg, mask=None):
+        """Per-env horizontal field of view in degrees: a tensor (N,), set where mask (N,) is True (everywhere if None).
+        Image size and pixel aspect stay fixed; only the focal length changes. Until this is first called, render() is unchanged."""
+        tan = lambda x: torch.tan(torch.deg2rad(x) / 2)
+        h = torch.as_tensor(hfov_deg, dtype=torch.float32, device=self.device)
+        k = tan(h) / tan(torch.tensor(self.hfov, device=self.device))      # same float32 path, so the nominal lens gives exactly 1
+        if mask is None:
+            self.fov_scale = k.reshape(-1).clone()
+            return
+        old = torch.ones(mask.shape[0], device=self.device) if self.fov_scale is None else self.fov_scale
+        self.fov_scale = torch.where(mask, k.expand_as(old), old)
 
     def randomize_appearance(self, mask, level):
         """Resample the look of envs where mask (N,) is True. level: float or (N,), 0 = default look, 1 = full range.
@@ -380,6 +403,8 @@ class Renderer:
                 tensors[k] = getattr(s, k)
             if getattr(s, "gate_last", None) is not None:
                 tensors["gate_last"] = s.gate_last
+            if self.fov_scale is not None:
+                tensors["fov"] = self.fov_scale[:, None]
             tensors.update(self.appearance)
             if drone_pos is not None:
                 tensors.update(drone_pos=drone_pos, drone_quat=drone_quat)

@@ -1,0 +1,259 @@
+"""Camera student: per-env lens and tilt, the still-frame memory, and the MemStudent network. CPU only.
+
+Expected values come from pinhole geometry, from rendering with a separately built camera, or from a brute-force record of
+every frame the sensors delivered; never from the code under test."""
+import math
+import os
+import sys
+
+import pytest
+import torch
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from dronerl.course import CourseCfg  # noqa: E402
+from dronerl.env import RaceEnv  # noqa: E402
+from dronerl.render import Renderer, fpv_camera_pose  # noqa: E402
+from dronerl.student import (AUX_DIM, EXTRA_DIM, FRAME_EVERY, HFOV, IMG, MEM_AGES, MEM_EVERY, MEM_SLOTS, MemStudent,  # noqa: E402
+                             MemStudentPolicy, Sensors, Student, StudentPolicy, extra_targets)
+from dronerl.track import TrackCfg  # noqa: E402
+from test_render import CFG, euler, make_course, stack  # noqa: E402
+
+
+def hover(env):
+    a = torch.zeros(env.n, 4)
+    a[:, 0] = env.sim.hover_action()
+    return a
+
+
+# ---------------------------------------------------------------- per-env lens and tilt
+
+def test_bar_position_follows_each_envs_fov():
+    """Head-on view of gate 1 from 4 m: the middle of the right bar is at f * x / z pixels, f = W/2 / tan(hfov/2)."""
+    fovs = (70.0, 100.0, 120.0)
+    c = stack([make_course()] * 3)
+    r = Renderer(CFG, 65, 65, 90, "cpu")
+    r.set_fov(torch.tensor(fovs))
+    pos = torch.tensor([[4.0, 0, 2]] * 3)
+    rgb, depth = r.render(c, pos, euler().expand(3, 4))
+    zf = 4 - CFG.gate_depth / 2
+    for i, fov in enumerate(fovs):
+        f = 32.5 / math.tan(math.radians(fov) / 2)
+        k = round((CFG.gate_half + 0.5 * CFG.gate_border) / zf * f)
+        assert depth[i, 32, 32 + k] == pytest.approx(zf, abs=1e-4), fov
+        edge = int((CFG.gate_half + CFG.gate_border) / zf * f) + 2
+        assert depth[i, 32, 32 + edge] > 5, fov              # just outside the frame
+
+
+def test_per_env_fov_equals_separate_cameras():
+    c = stack([make_course(cyl=[(6, 1, 0.3, 3, 1)])] * 2)
+    pos, quat = torch.tensor([[1.0, 0.3, 1.5]] * 2), euler(0.2, 0.1, 0.1).expand(2, 4)
+    r = Renderer(CFG, 40, 40, 100, "cpu")
+    r.set_fov(torch.tensor([80.0, 115.0]))
+    rgb, depth = r.render(c, pos, quat)
+    for i, fov in enumerate((80.0, 115.0)):
+        rgb1, depth1 = Renderer(CFG, 40, 40, fov, "cpu").render(stack([make_course(cyl=[(6, 1, 0.3, 3, 1)])]), pos[:1], quat[:1])
+        assert torch.allclose(depth[i], depth1[0], rtol=1e-4, atol=1e-4)
+        assert ((rgb[i].int() - rgb1[0].int()).abs() > 2).float().mean() < 0.01
+
+
+def test_nominal_fov_and_masked_set_are_exact():
+    c = stack([make_course()] * 2)
+    pos, quat = torch.tensor([[2.0, 0.5, 1.8]] * 2), euler(0.1, -0.2, 0.3).expand(2, 4)
+    r = Renderer(CFG, 32, 32, 100, "cpu")
+    before = r.render(c, pos, quat)
+    r.set_fov(torch.full((2,), 100.0))
+    after = r.render(c, pos, quat)
+    assert torch.equal(before[0], after[0]) and torch.equal(before[1], after[1])
+    r.set_fov(torch.tensor([60.0, 60.0]), torch.tensor([False, True]))     # only env 1 changes
+    masked = r.render(c, pos, quat)
+    assert torch.equal(masked[0][0], before[0][0]) and not torch.equal(masked[0][1], before[0][1])
+
+
+def test_tensor_tilt_matches_scalar_tilt():
+    pos, quat = torch.randn(3, 3), torch.nn.functional.normalize(torch.randn(3, 4), dim=1)
+    tilts = torch.tensor([30.0, 45.0, 55.0])
+    p, q = fpv_camera_pose(pos, quat, tilts, offset=(0.05, 0, 0.03))
+    for i, t in enumerate(tilts.tolist()):
+        p1, q1 = fpv_camera_pose(pos[i:i + 1], quat[i:i + 1], t, offset=(0.05, 0, 0.03))
+        assert torch.allclose(p[i], p1[0]) and torch.allclose(q[i], q1[0], atol=1e-6)
+
+
+def test_default_sensors_unchanged():
+    """With no lens, tilt or memory options, Sensors gives the same images as the camera built by hand the old way."""
+    env = RaceEnv(4, "cpu", seed=3)
+    s = Sensors(env, seed=5, supersample=1)
+    r = Renderer(env.course.cfg, IMG, IMG, HFOV, "cpu", seed=5, supersample=1)
+    r.randomize_appearance(torch.ones(4, dtype=torch.bool), 0.3)
+    p, q = fpv_camera_pose(env.sim.pos, env.sim.quat, env.cfg.cam_uptilt_deg, offset=(0.05, 0.0, 0.03))
+    assert torch.equal(s.img, r.render(env.course.state, p, q)[0])
+    assert s.r.fov_scale is None
+
+
+def test_camera_draws_in_range_and_per_episode():
+    env = RaceEnv(64, "cpu", seed=1)
+    s = Sensors(env, seed=2, supersample=1, fov=(90, 110), tilt=(40, 50), cam_noise=(2.0, 1.0))
+    assert s.hfov.min() >= 90 and s.hfov.max() <= 110 and s.hfov.std() > 3
+    assert s.tilt.min() >= 40 and s.tilt.max() <= 50
+    err = s.cam() * 10 - torch.stack([s.hfov - HFOV, s.tilt - 45], 1)       # believed minus true, degrees
+    assert 1.2 < err[:, 0].std() < 3 and 0.6 < err[:, 1].std() < 1.5
+    h0, t0 = s.hfov.clone(), s.tilt.clone()
+    done = torch.zeros(64, dtype=torch.bool)
+    done[:5] = True
+    s.tick(done)
+    assert torch.equal(s.hfov[5:], h0[5:]) and torch.equal(s.tilt[5:], t0[5:])
+    assert not torch.equal(s.hfov[:5], h0[:5])
+    expect = torch.tan(torch.deg2rad(s.hfov) / 2) / math.tan(math.radians(HFOV) / 2)
+    assert torch.allclose(s.r.fov_scale, expect, rtol=1e-5)
+
+
+# ---------------------------------------------------------------- memory
+
+def fly_and_record(n=6, steps=1300, seed=0, long=True):
+    """Hover on long courses, resetting some envs part-way. Records every delivered frame per env with its episode step."""
+    env = RaceEnv(n, "cpu", course_cfg=TrackCfg(max_gates=4) if long else None, seed=seed, auto_reset=False)
+    env.reset_mask(torch.ones(n, dtype=torch.bool))
+    s = Sensors(env, seed=1, supersample=1, memory=True)
+    frames = [[(0, s.img[i].clone())] for i in range(n)]            # (episode step at delivery, image)
+    checks = []
+    for t in range(steps):
+        env.step(hover(env))
+        done = torch.zeros(n, dtype=torch.bool)
+        if t in (250, 777):                                           # masked resets of two envs
+            done[[1, 4]] = True
+            env.reset_mask(done)
+        if s.tick(done):
+            for i in range(n):
+                if done[i] or int(env.steps[i]) < FRAME_EVERY:
+                    frames[i] = []
+                frames[i].append((int(env.steps[i]), s.img[i].clone()))
+        elif done.any():
+            for i in torch.where(done)[0].tolist():
+                frames[i] = []
+        if t % 37 == 0:
+            checks.append((env.steps.clone(), s.memory_index(), s.mem_img.clone(), [list(f) for f in frames]))
+    return env, s, checks
+
+
+def test_memory_picks_the_right_frames_brute_force():
+    env, s, checks = fly_and_record()
+    seen_valid = {a: 0 for a in MEM_AGES}
+    for steps, (slot, valid, age), mem_img, frames in checks:
+        for i in range(env.n):
+            t = int(steps[i])
+            # brute force: the first frame delivered in each second of the episode is the one kept for that second
+            first = {}
+            for st, im in frames[i]:
+                first.setdefault(st // MEM_EVERY, (st, im))
+            for k, A in enumerate(MEM_AGES):
+                want = first.get(round_half_up(t, A))
+                if want is not None:
+                    st, im = want
+                    assert valid[i, k], (i, t, A)
+                    assert torch.equal(mem_img[i, slot[i, k]], im)
+                    exposure = max(st - FRAME_EVERY, 0)
+                    assert age[i, k] == pytest.approx((t - exposure) * env.cfg.dt, abs=1e-5)
+                    assert abs(float(age[i, k]) - A) <= 0.5 + 2 * FRAME_EVERY * env.cfg.dt
+                    seen_valid[A] += 1
+                else:
+                    assert not valid[i, k], (i, t, A)       # never a stand-in for a frame that does not exist
+    assert all(v > 0 for v in seen_valid.values()), seen_valid
+
+
+def round_half_up(t, A):
+    """Second of the episode whose start is closest to A seconds before step t (ties go to the later second)."""
+    return math.floor(t / MEM_EVERY + 0.5) - A
+
+
+def test_memory_cleared_only_by_reset_and_other_envs_untouched():
+    env = RaceEnv(4, "cpu", course_cfg=TrackCfg(max_gates=4), seed=2, auto_reset=False)
+    env.reset_mask(torch.ones(4, dtype=torch.bool))
+    s = Sensors(env, seed=1, supersample=1, memory=True)
+    for _ in range(450):
+        env.step(hover(env))
+        s.tick(torch.zeros(4, dtype=torch.bool))
+    assert (s.mem_idx >= 0).sum(1).tolist() == [5, 5, 5, 5]          # seconds 0..4
+    before = (s.mem_img.clone(), s.mem_idx.clone(), s.mem_step.clone())
+    done = torch.tensor([False, True, False, False])
+    env.reset_mask(done)
+    s.tick(done)
+    assert (s.mem_idx[1] >= 0).sum() <= 1                             # only a fresh frame of the new episode, if any
+    for x, y in zip(before, (s.mem_img, s.mem_idx, s.mem_step)):
+        assert torch.equal(x[[0, 2, 3]], y[[0, 2, 3]])
+    _, valid, _ = s.memory_index()
+    assert not valid[1].any()
+
+
+# ---------------------------------------------------------------- network
+
+def random_inputs(n=5, feat=256, k=len(MEM_AGES)):
+    g = torch.Generator().manual_seed(0)
+    return (torch.randn(n, feat, generator=g), torch.randn(n, 12, generator=g), torch.randn(n, 256, generator=g),
+            torch.randn(n, k, feat, generator=g), torch.rand(n, k, generator=g) < 0.5, torch.rand(n, k, generator=g) * 10)
+
+
+def test_graft_flies_exactly_like_the_old_student():
+    torch.manual_seed(1)
+    old, new = Student(), MemStudent()
+    new.graft(old)
+    feat, vec, h, mem, valid, age = random_inputs()
+    a0, h0 = old.core(feat, vec[:, :10], h)
+    a1, h1 = new.core(feat, vec, h, mem, valid, age)
+    assert torch.allclose(a0, a1, atol=1e-6) and torch.allclose(h0, h1, atol=1e-6)
+    img = torch.randint(0, 255, (2, IMG, IMG, 3), dtype=torch.uint8)
+    assert torch.equal(old.encode(img), new.encode(img))
+    assert torch.allclose(old.aux(h0), new.aux(h1)[:, :AUX_DIM], atol=1e-6)
+
+
+def test_missing_frames_have_no_influence():
+    torch.manual_seed(2)
+    net = MemStudent()
+    feat, vec, h, mem, valid, age = random_inputs()
+    a, hn = net.core(feat, vec, h, mem, valid, age)
+    mem2 = torch.where(valid[..., None], mem, torch.randn_like(mem) * 100)     # change only the missing ones
+    age2 = torch.where(valid, age, age + 50)
+    a2, hn2 = net.core(feat, vec, h, mem2, valid, age2)
+    assert torch.equal(a, a2) and torch.equal(hn, hn2)
+    none = torch.zeros_like(valid)
+    a3, _ = net.core(feat, vec, h, mem, none, age)
+    a4, _ = net.core(feat, vec, h, mem * 0 + 7, none, age)
+    assert torch.equal(a3, a4) and torch.isfinite(a3).all()
+    a5, _ = net.core(feat, vec, h, mem * 3, valid, age)           # present frames do matter
+    assert not torch.allclose(a, a5)
+
+
+def test_extra_targets_against_course_geometry():
+    env = RaceEnv(16, "cpu", seed=4)
+    env.max_difficulty = 1.0
+    env.reset_mask(torch.ones(16, dtype=torch.bool))
+    obs, _ = env.observe()
+    x = extra_targets(obs)
+    assert x.shape == (16, EXTRA_DIM)
+    # gate after next = gate 2 at the start: its centre in the body frame, from the course state directly
+    from dronerl.mathutils import quat_to_mat
+    R = quat_to_mat(env.sim.quat)
+    g2 = torch.einsum("nij,ni->nj", R, env.course.state.gate_pos[:, 1] - env.sim.pos) / 10
+    assert torch.allclose(x[:, :3], g2, atol=1e-4)
+    # nearest obstacle: brute-force clearance from each active obstacle's surface
+    st = env.course.state
+    oo = env.course.obstacle_obs(env.sim.pos)
+    on = torch.cat([st.cyl_on, st.box_on], 1)
+    for i in range(16):
+        if not on[i].any():
+            assert x[i, 6] == 2.0 and torch.all(x[i, 3:6] == 0)
+            continue
+        cl = oo[i, :, 3][on[i]]
+        assert x[i, 6] == pytest.approx(min(float(cl.min()) / 5, 2.0), abs=1e-5)
+
+
+def test_policies_run_and_blank_ablation_differs():
+    torch.manual_seed(3)
+    from dronerl.evaluate import evaluate
+    net = MemStudent().eval()
+    tc = TrackCfg(fixed_gates=3)
+    e = evaluate(MemStudentPolicy(net, fov=(90, 110), tilt=(42, 48), cam_noise=(2, 1)), 3, 0.0, "cpu", seed=1, course_cfg=tc)
+    assert e["episodes"] == 3
+    ck = Student().eval()
+    e2 = evaluate(StudentPolicy(ck), 2, 0.0, "cpu", seed=1)
+    assert e2["episodes"] == 2

@@ -38,7 +38,7 @@ git = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=root, captu
 print("commit", git, "args", vars(a), flush=True)
 env = RaceEnv(a.envs, a.device, ecfg, seed=a.seed)
 env.max_difficulty = a.start_difficulty
-net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item()).to(a.device)
+net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item(), raw_from=env.raw_from).to(a.device)
 best, it0 = -1e9, 0
 ppo = PPO(env, net, pcfg)
 if a.resume:

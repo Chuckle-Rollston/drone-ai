@@ -130,6 +130,7 @@ class RaceEnv:
             torch.nn.functional.one_hot(ng, 3).float(), obst, on], 1)
         priv = torch.cat([obs, s.wind / 5, self.steps[:, None] / self.cfg.max_steps,
                           self.since_g2[:, None] / self.cfg.finish_steps, self.level[:, None]], 1)
+        self.raw_from = obs.shape[1] - 3 - obst.shape[1] - on.shape[1]   # one-hot and obstacle features: already scaled
         return obs, priv
 
     def step(self, action):

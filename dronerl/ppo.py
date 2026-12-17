@@ -6,8 +6,12 @@ import torch.nn as nn
 
 
 class RunningNorm(nn.Module):
-    def __init__(self, dim):
+    """Normalises features [0, raw_from); the rest pass through. Obstacle features are constant until the curriculum
+    adds obstacles, so normalising them would turn the first real obstacle into a block of saturated inputs."""
+
+    def __init__(self, dim, raw_from=None):
         super().__init__()
+        self.raw_from = dim if raw_from is None else raw_from
         self.register_buffer("mean", torch.zeros(dim))
         self.register_buffer("var", torch.ones(dim))
         self.register_buffer("count", torch.tensor(1e-4))
@@ -23,7 +27,9 @@ class RunningNorm(nn.Module):
         self.count.copy_(tot.clamp(max=5e7))   # keeps adapting as the curriculum shifts the distribution
 
     def forward(self, x):
-        return ((x - self.mean) / (self.var + 1e-4).sqrt()).clamp(-8, 8)
+        k = self.raw_from
+        z = ((x[..., :k] - self.mean[:k]) / (self.var[:k] + 1e-4).sqrt()).clamp(-8, 8)
+        return torch.cat([z, x[..., k:]], -1)
 
 
 def mlp(i, hidden, o):
@@ -35,10 +41,10 @@ def mlp(i, hidden, o):
 
 
 class ActorCritic(nn.Module):
-    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.5, thrust_bias=0.0):
+    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.5, thrust_bias=0.0, raw_from=None):
         super().__init__()
-        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden))
-        self.obs_norm, self.priv_norm = RunningNorm(obs_dim), RunningNorm(priv_dim)
+        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden), raw_from=raw_from)
+        self.obs_norm, self.priv_norm = RunningNorm(obs_dim, raw_from), RunningNorm(priv_dim, raw_from)
         self.actor, self.critic = mlp(obs_dim, hidden, act_dim), mlp(priv_dim, hidden, 1)
         self.log_std = nn.Parameter(torch.full((act_dim,), float(torch.tensor(init_std).log())))
         with torch.no_grad():

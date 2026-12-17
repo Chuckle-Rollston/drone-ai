@@ -34,3 +34,8 @@
 - Env + PPO measured at ~270k env steps/s with 8192 envs, ~3 GB total memory.
 - **Mistake:** run s1a was launched ~3 min before the last save of physics.py, so its exact physics version was unknown. Discarded (4 min lost; it had reached 75% success without obstacles) and restarted as s1b. Every run now stores its commit and a source copy in runs/<name>/src.
 - Known limits: no ground contact model, no propwash, battery/wind/noise levels are assumptions.
+
+## 2026-12-17 18:10 - curriculum stall found and fixed (s1b -> s1c)
+- s1b matched the discarded s1a exactly at iteration 140, so the late physics.py save had not changed behaviour after all.
+- s1b stalled at difficulty 0.06, ~73% success. Deterministic eval: 100% at difficulty 0, 62% at 0.06, 0% at 0.3.
+- Cause: obstacle features are constant (zero) at difficulty 0, so the running normaliser gave them near-zero variance; the first obstacle became saturated +-8 inputs and upset the controller. Fix: obstacle and one-hot features skip normalisation (they are hand-scaled).

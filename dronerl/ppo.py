@@ -41,7 +41,7 @@ def mlp(i, hidden, o):
 
 
 class ActorCritic(nn.Module):
-    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.5, thrust_bias=0.0, raw_from=None):
+    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.4, thrust_bias=0.0, raw_from=None):
         super().__init__()
         self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden), raw_from=raw_from)
         self.obs_norm, self.priv_norm = RunningNorm(obs_dim, raw_from), RunningNorm(priv_dim, raw_from)
@@ -75,12 +75,13 @@ class PPOCfg:
     lr_min: float = 1e-5
     lr_max: float = 1e-3
     target_kl: float = 0.01
-    ent_coef: float = 0.005
+    ent_coef: float = 0.0005
     vf_coef: float = 1.0
     bound_coef: float = 0.01
     max_grad: float = 1.0
     rew_scale: float = 0.1
     min_log_std: float = -2.5
+    max_log_std: float = -0.9      # std 0.4; clipping hides larger noise from the reward, so entropy would run away
 
 
 class PPO:
@@ -144,7 +145,7 @@ class PPO:
                 nn.utils.clip_grad_norm_(net.parameters(), c.max_grad)
                 self.opt.step()
                 with torch.no_grad():
-                    net.log_std.clamp_(min=c.min_log_std, max=0.0)
+                    net.log_std.clamp_(min=c.min_log_std, max=c.max_log_std)
                     kl = (ls - old_std + ((2 * old_std).exp() + (D["mu"][j] - mu).square()) / (2 * (2 * ls).exp()) - 0.5).sum(-1).mean()
                     kls += kl / c.minibatches
                     agg += torch.stack([pl, vl, kl, bound]) / (c.epochs * c.minibatches)

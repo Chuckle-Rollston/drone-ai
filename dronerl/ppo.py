@@ -40,12 +40,36 @@ def mlp(i, hidden, o):
     return nn.Sequential(*layers, nn.Linear(i, o))
 
 
-class ActorCritic(nn.Module):
-    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.4, thrust_bias=0.0, raw_from=None):
+class ObstacleEncoder(nn.Module):
+    """One network shared by all obstacle slots, pooled over active ones. Its output is added to the first hidden layer
+    through a zero-initialised map, so it can be attached to an already trained network without changing it."""
+    M, F = 6, 10    # slots and features per slot, see RaceEnv.observe
+
+    def __init__(self, start, out, width=96):
         super().__init__()
-        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden), raw_from=raw_from)
+        self.start = start
+        self.net = nn.Sequential(nn.Linear(self.F + 6, width), nn.ELU(), nn.Linear(width, width), nn.ELU())
+        self.out = nn.Linear(2 * width, out)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, obs):
+        s, m, f = self.start, self.M, self.F
+        ob, on = obs[:, s:s + m * f].reshape(-1, m, f), obs[:, s + m * f:s + m * f + m, None]
+        gate = obs[:, 38:50].reshape(-1, 4, 3).mean(1)                  # next gate centre, body frame
+        ctx = torch.cat([obs[:, 3:6], gate], 1)[:, None].expand(-1, m, -1)   # body velocity and target
+        e = self.net(torch.cat([ob, ctx], -1)) * on
+        return self.out(torch.cat([e.amax(1), e.mean(1)], -1))
+
+
+class ActorCritic(nn.Module):
+    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.4, thrust_bias=0.0, raw_from=None, obst_enc=False):
+        super().__init__()
+        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden), raw_from=raw_from, obst_enc=obst_enc)
         self.obs_norm, self.priv_norm = RunningNorm(obs_dim, raw_from), RunningNorm(priv_dim, raw_from)
         self.actor, self.critic = mlp(obs_dim, hidden, act_dim), mlp(priv_dim, hidden, 1)
+        self.enc_a = ObstacleEncoder(raw_from + 3, hidden[0]) if obst_enc else None
+        self.enc_c = ObstacleEncoder(raw_from + 3, hidden[0]) if obst_enc else None
         self.log_std = nn.Parameter(torch.full((act_dim,), float(torch.tensor(init_std).log())))
         with torch.no_grad():
             self.actor[-1].weight.mul_(0.01)
@@ -53,10 +77,14 @@ class ActorCritic(nn.Module):
             self.actor[-1].bias[0] = thrust_bias
 
     def act_mean(self, obs):
-        return self.actor(self.obs_norm(obs))
+        return self._run(self.actor, self.enc_a, self.obs_norm(obs), obs)
+
+    @staticmethod
+    def _run(net, enc, z, raw):
+        return net(z) if enc is None else net[1:](net[0](z) + enc(raw))
 
     def value(self, priv):
-        return self.critic(self.priv_norm(priv)).squeeze(-1)
+        return self._run(self.critic, self.enc_c, self.priv_norm(priv), priv).squeeze(-1)
 
 
 def log_prob(a, mu, log_std):

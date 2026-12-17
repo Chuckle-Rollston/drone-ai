@@ -53,6 +53,8 @@ class RaceEnv:
         n, d = num_envs, self.device
         self.max_difficulty = 0.0      # curriculum, set by the trainer
         self.crash_scale = 1.0         # scales crash and smoothness costs, set by set_curriculum
+        self.retry_prob = 0.0          # chance that a failed layout is flown again (training only)
+        self.retry = torch.zeros(n, dtype=torch.bool, device=d)
         self.fixed_difficulty = None   # evaluation: every env at this level
         self.next_gate = torch.zeros(n, dtype=torch.long, device=d)
         self.steps = torch.zeros(n, dtype=torch.long, device=d)
@@ -78,15 +80,19 @@ class RaceEnv:
     def _rand(self, *shape):
         return torch.rand(*shape, device=self.device, generator=self.gen)
 
-    def reset_mask(self, mask):
+    def reset_mask(self, mask, failed=None):
         n = self.n
         if self.fixed_difficulty is not None:
             lvl = torch.full((n,), float(self.fixed_difficulty), device=self.device)
         else:
             u = self._rand(n)
             lvl = torch.where(self._rand(n) < 0.5, torch.ones_like(u), u) * self.max_difficulty
-        self.level = torch.where(mask, lvl, self.level)
-        self.course.reset(mask, self.level)
+        again = torch.zeros_like(mask)
+        if failed is not None and self.retry_prob > 0:
+            again = mask & failed & (self._rand(n) < self.retry_prob)   # keep layout and level, redraw everything else
+        self.retry = torch.where(mask, again, self.retry)
+        self.level = torch.where(mask & ~again, lvl, self.level)
+        self.course.reset(mask & ~again, self.level)
         st = self.course.state
         r = self._rand(n, 7) * 2 - 1
         amp = 0.3 + 0.7 * self.level
@@ -186,7 +192,7 @@ class RaceEnv:
         self.top_speed = torch.maximum(self.top_speed, s.vel.norm(dim=1))
         done = fail | success | timeout
         f = done.float()
-        hard = f * (self.level >= self.max_difficulty - 1e-4)    # the curriculum is judged on its hardest level only
+        hard = f * (self.level >= self.max_difficulty - 1e-4) * ~self.retry    # the curriculum is judged on its hardest level only
         self.stats = self.stats + torch.stack([
             f.sum(), success.float().sum(), (f * (self.next_gate >= 1)).sum(), (f * (self.next_gate >= 2)).sum(),
             crashed.float().sum(), (missed & ~crashed).float().sum(), timeout.float().sum(),
@@ -195,7 +201,7 @@ class RaceEnv:
         info = dict(success=success, crashed=crashed, missed=missed & ~crashed, timeout=timeout, passed=passed,
                     lap=self.lap, reason=out["reason"], steps=self.steps, top_speed=self.top_speed)
         if self.auto_reset:
-            self.reset_mask(done)
+            self.reset_mask(done, fail)
         obs, priv = self.observe()
         return obs, priv, rew, done, timeout, info
 

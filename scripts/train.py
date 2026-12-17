@@ -1,5 +1,5 @@
 """Stage 1: PPO on privileged state.  python scripts/train.py --name stage1"""
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, json, math, os, shutil, subprocess, sys, time
 
 import psutil
 import torch
@@ -19,6 +19,9 @@ p.add_argument("--start-difficulty", type=float, default=0.0)
 p.add_argument("--up", type=float, default=0.70, help="success rate needed to raise the difficulty")
 p.add_argument("--eval-every", type=int, default=100)
 p.add_argument("--lr-decay-from", type=int, default=0, help="iteration from which lr_max decays linearly to lr_min")
+p.add_argument("--obst-enc", action="store_true", help="add the shared obstacle encoder")
+p.add_argument("--retry", type=float, default=0.0, help="probability of re-flying a failed layout")
+p.add_argument("--final-std", type=float, default=0.0, help="anneal the action std cap to this during lr decay")
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
@@ -39,13 +42,15 @@ git = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=root, captu
 print("commit", git, "args", vars(a), flush=True)
 env = RaceEnv(a.envs, a.device, ecfg, seed=a.seed)
 env.set_curriculum(a.start_difficulty)
-net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item(), raw_from=env.raw_from).to(a.device)
+env.retry_prob = a.retry
+net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item(), raw_from=env.raw_from, obst_enc=a.obst_enc).to(a.device)
 best, it0 = -1e9, 0
 ppo = PPO(env, net, pcfg)
 if a.resume:
     ck = torch.load(a.resume, map_location=a.device, weights_only=False)
-    net.load_state_dict(ck["net"])
-    if "opt" in ck:
+    missing = net.load_state_dict(ck["net"], strict=False)
+    assert all(k.startswith("enc_") for k in missing.missing_keys) and not missing.unexpected_keys, missing
+    if "opt" in ck and not missing.missing_keys:
         ppo.opt.load_state_dict(ck["opt"])
         ppo.lr = ck["lr"]
     env.set_curriculum(max(a.start_difficulty, ck.get("difficulty", 0.0)))
@@ -66,6 +71,10 @@ for it in range(1, a.iters + 1):
     if a.lr_decay_from and it > a.lr_decay_from:
         pcfg.lr_max = max(pcfg.lr_min, LR_MAX * (a.iters - it) / (a.iters - a.lr_decay_from))
         ppo.lr = min(ppo.lr, pcfg.lr_max)
+        if a.final_std:
+            x = (it - a.lr_decay_from) / (a.iters - a.lr_decay_from)
+            pcfg.max_log_std = (1 - x) * math.log(0.35) + x * math.log(a.final_std)
+            pcfg.min_log_std = min(pcfg.min_log_std, pcfg.max_log_std - 0.3)
     D = ppo.collect()
     m = ppo.update(D)
     s = env.pop_stats()

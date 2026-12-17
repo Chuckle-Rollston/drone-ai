@@ -50,11 +50,11 @@ def aux_targets(env):
     from .mathutils import quat_to_mat
     s = env.sim
     R = quat_to_mat(s.quat)
-    pos, yaw = env._targets()
+    pos, yaw, tilt = env._targets()
     i = env.next_gate
     c = torch.gather(pos, 1, i[:, None, None].expand(-1, 1, 3))[:, 0]
-    y = torch.gather(yaw, 1, i[:, None])[:, 0]
-    n = torch.stack([torch.cos(y), torch.sin(y), torch.zeros_like(y)], -1)
+    y, t = torch.gather(yaw, 1, i[:, None])[:, 0], torch.gather(tilt, 1, i[:, None])[:, 0]
+    n = torch.stack([t.cos() * torch.cos(y), t.cos() * torch.sin(y), t.sin()], -1)     # pass direction
     b = lambda v: torch.matmul(v[:, None], R)[:, 0]
     return torch.cat([b(c - s.pos) / 10, b(n), b(s.vel) / 10, R[:, 2, 2:3], (i >= 1).float()[:, None]], 1)
 

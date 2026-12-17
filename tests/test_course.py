@@ -513,7 +513,7 @@ def test_shapes_and_seed():
     a, b, c = (Course(7, "cpu", CourseCfg(), seed=s) for s in (1, 1, 2))
     s = a.state
     shapes = dict(gate_pos=(7, 2, 3), gate_yaw=(7, 2), cyl_xy=(7, 4, 2), cyl_r=(7, 4), cyl_h=(7, 4), cyl_on=(7, 4),
-                  box_pos=(7, 2, 3), box_half=(7, 2, 3), box_yaw=(7, 2), box_on=(7, 2), start_pos=(7, 3), start_yaw=(7,))
+                  box_pos=(7, 2, 3), box_half=(7, 2, 3), box_yaw=(7, 2), box_on=(7, 2), start_pos=(7, 3), start_yaw=(7,), gate_tilt=(7, 2))
     assert {k: tuple(v.shape) for k, v in vars(s).items()} == shapes
     assert torch.equal(s.gate_pos, b.state.gate_pos) and not torch.equal(s.gate_pos, c.state.gate_pos)
 

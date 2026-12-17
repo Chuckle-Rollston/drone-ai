@@ -2,7 +2,7 @@
 
 Gate rule (see ``Course.check``)
 --------------------------------
-Coordinates are in the gate frame (x = required pass direction). A crossing is a path segment going
+Coordinates are in the gate frame (x = required pass direction, see ``to_gate``). A crossing is a path segment going
 from x < 0 to x >= 0, so a point resting exactly on the plane is already "through" and each physical
 crossing is seen exactly once, even when split over two steps. For the gate indexed by ``next_gate``:
 
@@ -10,6 +10,9 @@ crossing is seen exactly once, even when split over two steps. For the gate inde
 * MISS, MISSED_GATE:
     - + crossing that is not a pass, within ``miss_lateral`` metres sideways of the gate (any height), or
     - being more than ``miss_overshoot`` metres behind the plane anywhere (no lateral limit).
+  On a tilted gate the frame's z axis leans over by |sin tilt|, so both limits also apply to |sin tilt| times the in-plane
+  distance: a horizontal gate is missed by going up through its plane within ``miss_lateral`` of the frame, or by being more
+  than ``miss_overshoot`` above it within ``miss_lateral`` of its centre. For tilt 0 the extra conditions are always true.
   The plane of a yawed gate sweeps across the legitimate approach area far to the side, so a distant
   crossing alone is not a miss: the drone may still loop round in front. It becomes one once the drone
   is clearly behind the gate. This also catches flying to gate 2 without having passed gate 1.
@@ -56,6 +59,11 @@ class CourseState:
     box_on: torch.Tensor     # (N,B) bool
     start_pos: torch.Tensor  # (N,3)
     start_yaw: torch.Tensor  # (N,)
+    gate_tilt: torch.Tensor = None   # (N,2) pitch of the pass direction, rad: +pi/2 = horizontal gate flown upwards. None = 0
+
+    def __post_init__(self):
+        if self.gate_tilt is None:
+            self.gate_tilt = torch.zeros_like(self.gate_yaw)
 
 
 @dataclass
@@ -86,6 +94,24 @@ class CourseCfg:
 
 def _any(x: torch.Tensor) -> torch.Tensor:
     return x.flatten(1).any(1)
+
+
+def to_gate(dx, dy, dz, cy, sy, ct, st):
+    """World offset from a gate centre -> gate frame. The ONE convention for every user of gates (checks, observations,
+    renderer, map): first yaw about world z, then tilt about the gate's own y axis (left), which stays horizontal.
+        x (pass direction) = (cos t cos y, cos t sin y, sin t)     tilt +pi/2: upwards through a horizontal gate, -pi/2: downwards
+        y (left)           = (-sin y, cos y, 0)
+        z (top edge)       = (-sin t cos y, -sin t sin y, cos t)   for tilt +pi/2 it points back along the heading
+    With cos t = 1, sin t = 0 the result equals the yaw-only frame bit for bit (finite inputs)."""
+    x, y = dx * cy + dy * sy, dy * cy - dx * sy
+    return x * ct + dz * st, y, dz * ct - x * st
+
+
+def gate_axes(yaw, tilt):
+    """World x, y, z axes (...,3) of gate frames (see to_gate)."""
+    cy, sy, ct, st = yaw.cos(), yaw.sin(), tilt.cos(), tilt.sin()
+    zero = torch.zeros_like(cy)
+    return (torch.stack((ct * cy, ct * sy, st), -1), torch.stack((-sy, cy, zero), -1), torch.stack((-st * cy, -st * sy, ct), -1))
 
 
 class Course:
@@ -221,8 +247,8 @@ class Course:
         pts = torch.cat((pts, path[:, -1:]), 1)[:, :, None]                       # (N,M,1,3)
 
         # ---- gate frames. |y|,|z| symmetry makes the 4 bars one square ring; this is its exact distance.
-        cg, sg = torch.cos(st.gate_yaw), torch.sin(st.gate_yaw)
-        ring = self._ring_dist2(*self._to_gate(pts, st.gate_pos[:, None], cg[:, None], sg[:, None]))
+        trig = [f(a) for a in (st.gate_yaw, st.gate_tilt) for f in (torch.cos, torch.sin)]      # cos y, sin y, cos t, sin t (N,G)
+        ring = self._ring_dist2(*self._to_gate(pts, st.gate_pos[:, None], *[c[:, None] for c in trig]))
         hit_gate = _any(ring <= r * r)
 
         # ---- obstacles and arena
@@ -243,14 +269,16 @@ class Course:
         # ---- gate logic on the exact segments, for the next gate (g) and the one before it (h)
         idx = torch.stack((g, h), 1)
         gp = st.gate_pos.gather(1, idx[..., None].expand(-1, -1, 3))
-        X, Y, Z = self._to_gate(path[:, :, None], gp[:, None], cg.gather(1, idx)[:, None], sg.gather(1, idx)[:, None])
+        tg = [c.gather(1, idx)[:, None] for c in trig]
+        X, Y, Z = self._to_gate(path[:, :, None], gp[:, None], *tg)
+        lean = tg[3][:, 0].abs()                                                  # |sin tilt| (N,2): 0 for upright gates
 
         x0, x1 = X[:, :-1, 0], X[:, 1:, 0]
         up, down = (x0 < 0) & (x1 >= 0), (x0 >= 0) & (x1 < 0)
         yc, zc = self._at_plane(X[..., 0], Y[..., 0], Z[..., 0], 0.0)
         m = torch.maximum(yc.abs(), zc.abs())
         ev_pass = up & (m < inner - r)
-        ev_miss = up & ~ev_pass & (yc.abs() < cfg.miss_lateral)
+        ev_miss = up & ~ev_pass & (yc.abs() < cfg.miss_lateral) & ((zc * lean[:, None, 0]).abs() < cfg.miss_lateral)
         ev_back = down & (m < inner)
         ev = ev_pass | ev_miss | ev_back
         first = ev & (ev.cumsum(1) == 1)                                          # earliest event decides
@@ -263,7 +291,8 @@ class Course:
         yb, zb = self._at_plane(X[..., 1], Y[..., 1], Z[..., 1], off)
         back_out = (X[:, :-1, 1] >= off) & (X[:, 1:, 1] < off) & (torch.maximum(yb.abs(), zb.abs()) < inner)
         backwards = (first & ev_back).any(1) | (back_out.any(1) & has_prev)
-        behind = (X[..., 0] > cfg.miss_overshoot).any(1)
+        reach = (Y[..., 0].square() + Z[..., 0].square()) * lean[:, None, 0].square() < cfg.miss_lateral ** 2
+        behind = ((X[..., 0] > cfg.miss_overshoot) & reach).any(1)
 
         crashed = hit_gate | hit_cyl | hit_box | ground | oob
         passed = passed & ~crashed
@@ -274,9 +303,8 @@ class Course:
         return dict(passed=passed, missed=missed, crashed=crashed, reason=reason)
 
     @staticmethod
-    def _to_gate(p, gate_pos, c, s):
-        dx, dy, dz = (p - gate_pos).unbind(-1)
-        return dx * c + dy * s, dy * c - dx * s, dz
+    def _to_gate(p, gate_pos, cy, sy, ct, st):
+        return to_gate(*(p - gate_pos).unbind(-1), cy, sy, ct, st)
 
     @staticmethod
     def _at_plane(X, Y, Z, x):

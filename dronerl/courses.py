@@ -1,6 +1,6 @@
 """Named courses from plain geometry: shapes, rule check and a small file format. CPU only, no policy involved.
 
-A shape is a list of leg headings plus gate heights. Gates stand `leg` metres apart along them, facing the bisector of their two
+A shape is a list of leg headings plus gate heights, and optionally gate tilts (course.to_gate: 90 = horizontal, flown up). Gates stand `leg` metres apart along them, facing the bisector of their two
 legs. Track places the obstacles, so courses made here and random training courses follow the same rules (track.py).
 
 File format: JSON with the field names of the course files in demos.py. SI units, angles in rad.
@@ -8,6 +8,7 @@ File format: JSON with the field names of the course files in demos.py. SI units
     start_pos, start_yaw
     gate_pos  (G,3)       centres of the openings in flying order
     gate_yaw  (G,)        pass direction
+    gate_tilt (G,)        optional, pitch of the pass direction: pi/2 = horizontal gate flown upwards, -pi/2 downwards
     cylinders (2G,4)      x, y, radius, height; rows 2k and 2k+1 belong to the leg that ends at gate k; null = empty slot
     boxes     (G,7)       centre x, y, z, half extents x, y, z, yaw; row k belongs to the leg that ends at gate k; null = empty
 """
@@ -20,7 +21,7 @@ import random
 import numpy as np
 import torch
 
-from .track import Track, TrackCfg, TrackState
+from .track import Track, TrackCfg, TrackState, gate_z_range
 
 RUN_OFF, RUN_UP = 12.0, 8.0       # m: free space round the gates as in Track._route; start to gate 1
 MAX_TURN = TrackCfg.turn_deg[1]
@@ -68,8 +69,31 @@ def _sprint(n, leg):                                              # long straigh
     return [0] * (n - 2) + [68] * 2, [0.2] * n
 
 
+# with tilted gates. Heights 0..1 span the range allowed for each gate's tilt (track.gate_z_range); first and last gate upright.
+def _chimney(n, leg):                                             # horizontal gates flown upwards, each higher than the last
+    m = n - 2
+    return [0] + [12 * (-1) ** k for k in range(n - 2)] + [0], [0.3] + [k / max(m - 1, 1) for k in range(m)] + [0.3], [0] + [90] * m + [0]
+
+
+def _dive(n, leg):                                                # horizontal gates flown downwards, each lower than the last
+    m = n - 2
+    return [0] + [12 * (-1) ** k for k in range(n - 2)] + [0], [0.6] + [1 - k / max(m - 1, 1) for k in range(m)] + [0.2], [0] + [-90] * m + [0]
+
+
+def _stairwell(n, leg):                                           # switchbacks (as hairpins) up a stairwell: every other gate is a landing flown upwards
+    head, _ = _hairpins(n, leg)
+    tilt = [90 if 0 < k < n - 1 and k % 2 else 0 for k in range(n)]
+    return head, [min(1.0, k / (n - 2)) for k in range(n - 1)] + [0.3], tilt
+
+
+def _loop(n, leg):                                                # up through one gate, over the top and down through the next, repeat
+    tilt = [0] + [(90, -90, 0)[(k - 1) % 3] for k in range(1, n - 1)] + [0]
+    return [0] + [10 * (-1) ** k for k in range(n - 1)], [0.2 if t >= 0 else 0.3 for t in tilt], tilt
+
+
 SHAPES = dict(slalom=(_slalom, 10), zigzag=(_zigzag, 12), oval=(_oval, 14), spiral=(_spiral, 18), hairpins=(_hairpins, 14),
-              stairs=(_stairs, 9), sprint=(_sprint, 8))            # with the default number of gates
+              stairs=(_stairs, 9), sprint=(_sprint, 8),
+              chimney=(_chimney, 6), dive=(_dive, 6), stairwell=(_stairwell, 9), loop=(_loop, 8))     # with the default number of gates
 
 
 class _Fixed(Track):
@@ -91,15 +115,18 @@ def make(shape, gates=0, leg=12.0, obstacles=0.5, seed=0) -> TrackState:
     if seed:
         r = random.Random(seed)
         leg, side, lift = leg * r.uniform(0.9, 1.1), r.choice((1, -1)), r.uniform(-0.15, 0.15)
-    head, z = f(n, leg)
+    head, z, *tilt = f(n, leg)
+    tilt = torch.deg2rad(torch.tensor(tilt[0] if tilt else [0.0] * n, dtype=torch.float32))
     h = torch.deg2rad(torch.tensor(head, dtype=torch.float32)) * side
     step = torch.stack((h.cos(), h.sin()), 1) * torch.tensor([RUN_UP] + [leg] * (n - 1))[:, None]
     p = torch.cat((torch.zeros(1, 2), step.cumsum(0)))
     p = p - (p.amin(0) + p.amax(0)) / 2
     cfg = TrackCfg(fixed_gates=n, yaw_jitter_deg=(0.0, 0.0))
-    z = cfg.gate_z[0] + (cfg.gate_z[1] - cfg.gate_z[0]) * (torch.tensor(z, dtype=torch.float32) + lift).clamp(0, 1)
+    lo, hi = gate_z_range(cfg, tilt)
+    z = lo + (hi - lo) * (torch.tensor(z, dtype=torch.float32) + lift).clamp(0, 1)
     t = torch.linspace(0, 1, Track.LEG_POINTS)[:, None]
-    return _Fixed(dict(p=p[None], head=h[None], z=z[None], pts=(p[:-1, None] + t * step[:, None])[None]), cfg, seed).sample(torch.tensor([obstacles]))
+    route = dict(p=p[None], head=h[None], z=z[None], pts=(p[:-1, None] + t * step[:, None])[None], tilt=tilt[None])
+    return _Fixed(route, cfg, seed).sample(torch.tensor([obstacles]))
 
 
 # ------------------------------------------------------------------ rules
@@ -108,7 +135,7 @@ def problems(st: TrackState, cfg: TrackCfg | None = None, i=0) -> list[str]:
     cfg, out, eps = cfg or TrackCfg(), [], 0.01
     n = int(st.n_gates[i])
     need = lambda ok, text: None if ok else out.append(text)
-    g, yaw = st.gate_pos[i, :n].cpu().double(), st.gate_yaw[i, :n].cpu().double()
+    g, yaw, tilt = st.gate_pos[i, :n].cpu().double(), st.gate_yaw[i, :n].cpu().double(), st.gate_tilt[i, :n].cpu().double()
     p = torch.cat((st.start_pos[i:i + 1, :2].cpu().double(), g[:, :2]))
     cyl, box = st.cyl_on[i].cpu(), st.box_on[i].cpu()
     xy = torch.cat((st.cyl_xy[i].cpu()[cyl], st.box_pos[i, :, :2].cpu()[box])).double()
@@ -116,7 +143,7 @@ def problems(st: TrackState, cfg: TrackCfg | None = None, i=0) -> list[str]:
     leg = torch.cat((torch.where(cyl)[0] // 2, torch.where(box)[0]))
     name = [f"cylinder {int(k)}" for k in torch.where(cyl)[0]] + [f"box {int(k)}" for k in torch.where(box)[0]]
     need(n >= cfg.min_gates, f"{n} gates, at least {cfg.min_gates} needed")
-    if not all(bool(torch.isfinite(v).all()) for v in (g, yaw, p, st.start_pos[i], st.start_yaw[i], xy, R)):
+    if not all(bool(torch.isfinite(v).all()) for v in (g, yaw, tilt, p, st.start_pos[i], st.start_yaw[i], xy, R)):
         return out + ["a number is not finite"]
     # arena and heights
     lo, hi = (torch.tensor(b[:2], dtype=torch.float64) for b in (cfg.bounds_lo, cfg.bounds_hi))
@@ -125,8 +152,14 @@ def problems(st: TrackState, cfg: TrackCfg | None = None, i=0) -> list[str]:
          f"course of {size[0]:.0f} x {size[1]:.0f} m leaves less than {RUN_OFF:.0f} m run-off in the arena; fewer gates or shorter legs")
     if out:
         return out                                                # everything else would only repeat it
+    # tilted gates: upright at both ends; higher, so that there is room to pull up under them or to dive in and out again
+    deg = torch.rad2deg(tilt)
     for k in range(n):
-        need(cfg.gate_z[0] - eps <= g[k, 2] <= cfg.gate_z[1] + eps, f"gate {k + 1} at height {g[k, 2]:.2f} m, allowed {cfg.gate_z}")
+        need(deg[k].abs() <= 90.1, f"gate {k + 1} tilted by {deg[k]:.0f} deg, allowed -90 to 90")
+        need(k not in (0, n - 1) or deg[k].abs() <= 0.1, f"gate {k + 1} is tilted; the first gate and the finish must be upright")
+    zlo, zhi = gate_z_range(cfg, tilt)
+    for k in range(n):
+        need(zlo[k] - eps <= g[k, 2] <= zhi[k] + eps, f"gate {k + 1} at height {g[k, 2]:.2f} m, allowed {zlo[k]:.2f} to {zhi[k]:.2f} for its tilt of {deg[k]:.0f} deg")
     need(1.0 - eps <= st.start_pos[i, 2] <= 1.5 + eps, f"start at height {st.start_pos[i, 2]:.2f} m, allowed 1.0 to 1.5")
     # legs and turns. The start may be up to 0.45 m off the point the run-up was planned from.
     d = p[1:] - p[:-1]
@@ -160,7 +193,8 @@ def problems(st: TrackState, cfg: TrackCfg | None = None, i=0) -> list[str]:
         x, y = rel[:, 0] * c + rel[:, 1] * s, rel[:, 1] * c - rel[:, 0] * s
         for k in torch.where(torch.hypot(x, y) < r + frame - eps)[0].tolist():
             out.append(f"{name[j]} is too close to the frame of gate {k + 1}")
-        for k in torch.where(torch.hypot(torch.relu(x.abs() - cfg.gate_clear), y) < r + cfg.corridor_half - eps)[0].tolist():
+        clear = cfg.gate_clear + cfg.tilt_clear * tilt.sin().abs()
+        for k in torch.where(torch.hypot(torch.relu(x.abs() - clear), y) < r + cfg.corridor_half - eps)[0].tolist():
             out.append(f"{name[j]} blocks the corridor of gate {k + 1}")
         near = (fine - q).norm(dim=-1).amin(1)
         need(near[l] <= 4.5, f"{name[j]} stands {near[l]:.1f} m from its own leg {l + 1}")
@@ -188,6 +222,8 @@ def save(st: TrackState, path, name, marks=True, i=0):
                 cylinders=[r(x) if on else None for x, on in zip(cyl[:2 * n], st.cyl_on[i])],
                 boxes=[r(x) if on else None for x, on in zip(box[:n], st.box_on[i])])
     head = dict(name=name, marks=marks, start_pos=r(st.start_pos[i]), start_yaw=r(st.start_yaw[i:i + 1])[0], gate_yaw=r(st.gate_yaw[i, :n]))
+    if st.gate_tilt[i, :n].any():                                 # files without tilted gates stay as they were
+        head["gate_tilt"] = r(st.gate_tilt[i, :n])
     text = [f" {json.dumps(k)}: {json.dumps(v)}" for k, v in head.items()]
     text += [f" {json.dumps(k)}: [\n  " + ",\n  ".join(map(json.dumps, v)) + "\n ]" for k, v in rows.items()]
     with open(path, "w") as f:
@@ -203,7 +239,7 @@ def load(*paths) -> TrackState:
     G, parts = max(len(c["gate_yaw"]) for c in files), []
     for path, c in zip(paths, files):
         n = len(c["gate_yaw"])
-        if len(c["gate_pos"]) != n or len(c.get("cylinders", ())) > 2 * n or len(c.get("boxes", ())) > n:
+        if len(c["gate_pos"]) != n or len(c.get("gate_tilt", [0] * n)) != n or len(c.get("cylinders", ())) > 2 * n or len(c.get("boxes", ())) > n:
             raise ValueError(f"{path}: {n} gates need {n} gate_pos rows, at most {2 * n} cylinders and {n} boxes")
         pad = lambda rows, m, empty: torch.tensor([list(x or empty) for x in rows] + [empty] * (m - len(rows)), dtype=torch.float32)[None]
         on = lambda rows, m: torch.tensor([x is not None for x in rows] + [False] * (m - len(rows)))[None]
@@ -211,6 +247,7 @@ def load(*paths) -> TrackState:
         C, B = pad(cyl, 2 * G, [0.0, 0.0, 0.1, 0.1]), pad(box, G, [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0])
         st = TrackState(
             gate_pos=pad(c["gate_pos"], G, [0.0, 0.0, -500.0]), gate_yaw=torch.tensor([c["gate_yaw"] + [0.0] * (G - n)]).float(),
+            gate_tilt=torch.tensor([c.get("gate_tilt", [0.0] * n) + [0.0] * (G - n)]).float(),
             cyl_xy=C[..., :2], cyl_r=C[..., 2], cyl_h=C[..., 3], cyl_on=on(cyl, 2 * G),
             box_pos=B[..., :3], box_half=B[..., 3:6], box_yaw=B[..., 6], box_on=on(box, G),
             start_pos=torch.tensor([c["start_pos"]]).float(), start_yaw=torch.tensor([c["start_yaw"]]).float(),

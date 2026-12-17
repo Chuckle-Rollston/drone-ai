@@ -4,6 +4,12 @@ Leg k runs from gate k-1 (or the start) to gate k and owns cylinders 2k, 2k+1 an
 the two-gate observation format: the next two gates and the obstacles of the current and next leg. Collisions are checked
 against the whole course, not only the window. All gate rules are those of course.py.
 
+Tilted gates (course.to_gate): with tilt_share > 0 a share of the gates between the first and the finish is pitched by 30 to
+90 deg, up or down; half of them are exactly horizontal. A tilted gate stands higher (gate_z_range), so there is room to pull up
+under it or to dive into it and out again below the 8 m ceiling, and obstacles keep tilt_clear metres more of its corridor free.
+The first gate and the finish stay upright: the run-up is short, and the targets beyond the finish continue along its pass
+direction (env._targets), which must stay in the arena.
+
 Courses never cross or come back within `leg_clear` metres of themselves, so very long ones are a little straighter than the
 turn limit alone suggests. Sampling is slow compared with a simulation step, so training
 draws from a bank of ready-made layouts (`build_bank`) that the environment renews regularly.
@@ -33,6 +39,9 @@ class TrackCfg(CourseCfg):
     leg_clear: float = 8.0       # between legs that do not share a gate
     window_cyl: int = 4          # observation slots, as in the two-gate course
     window_box: int = 2
+    tilt_share: float = 0.0      # share of the inner gates that are tilted, times the difficulty; 0 draws no random numbers
+    tilt_z: tuple = (2.8, 5.0)   # height range of a horizontal gate; in between for smaller tilts (gate_z_range)
+    tilt_clear: float = 3.0      # extra corridor length before and after a horizontal gate, for the pull-up and the exit
     marks: bool = False         # the renderer colours gates in rainbow order and adds symbols (render.gate_style)
     layout: object = None        # TrackState of ready-made courses (courses.load): flown in turn instead of random ones
 
@@ -41,6 +50,12 @@ class TrackCfg(CourseCfg):
 class TrackState(CourseState):   # gate_* (N,G), cyl_* (N,2G), box_* (N,G); gates from n_gates on are copies far below ground
     n_gates: torch.Tensor = None     # (N,)
     gate_last: torch.Tensor = None   # (N,G) 1 for the finish gate; the renderer paints it blue and all others orange, unless cfg.marks
+
+
+def gate_z_range(cfg, tilt):
+    """Allowed heights (lo, hi) of gates with this tilt: cfg.gate_z for upright ones, cfg.tilt_z for horizontal ones."""
+    a = tilt.sin().abs()
+    return cfg.gate_z[0] + (cfg.tilt_z[0] - cfg.gate_z[0]) * a, cfg.gate_z[1] + (cfg.tilt_z[1] - cfg.gate_z[1]) * a
 
 
 def _gather(x, idx):
@@ -89,7 +104,7 @@ class Track(Course):
         parts = [vars(self._sample_chunk(d)) for d in difficulty.to(torch.float32).clamp(0, 1).split(chunk)]
         return TrackState(**{k: torch.cat([p[k] for p in parts]) for k in parts[0]})
 
-    def _route(self, d, n_gates, tries=12):
+    def _route(self, d, n_gates, tilt=None, tries=12):
         """One attempt per env at a route, grown leg by leg: each leg takes the first of `tries` random turns and lengths
         that stays clear of the earlier legs and fits the arena. Returns validity and start, gates, headings, leg points."""
         cfg, N, G, P, dev = self.cfg, d.shape[0], self.G, self.LEG_POINTS, self.device
@@ -129,7 +144,11 @@ class Track(Course):
         p, head = torch.stack(p, 1), torch.stack(head, 1)
         off = ((self._lo + self._hi)[:2] / 2 - (lo + hi) / 2)[:, None]
         zmid, zhalf = (cfg.gate_z[0] + cfg.gate_z[1]) / 2, (cfg.gate_z[1] - cfg.gate_z[0]) / 2
-        z = 1.7 + (zmid - 1.7) * d[:, None] + (0.2 + (zhalf - 0.2) * d[:, None]) * (2 * rand(G) - 1)
+        u = 2 * rand(G) - 1
+        z = 1.7 + (zmid - 1.7) * d[:, None] + (0.2 + (zhalf - 0.2) * d[:, None]) * u
+        if tilt is not None:                                                       # tilted gates: anywhere in their own range
+            lo, hi = gate_z_range(cfg, tilt)
+            z = torch.where(tilt != 0, lo + (hi - lo) * (u + 1) / 2, z)
         return ok, dict(p=p + off, head=head, z=z, pts=pts + off[:, None])
 
     def _sample_chunk(self, d) -> TrackState:
@@ -140,18 +159,25 @@ class Track(Course):
             n = torch.full((N,), G, device=dev)
         else:
             n = cfg.min_gates + (rand() * (1 + d * (cfg.max_gates - cfg.min_gates))).long().clamp(max=cfg.max_gates - cfg.min_gates)
-        ok, r = self._route(d, n)
+        k = torch.arange(G, device=dev)[None]
+        tilt = None
+        if cfg.tilt_share > 0:
+            a = rand(G, 3)
+            mag = torch.where(a[..., 1] < 0.5, math.pi / 2, math.radians(30) + math.radians(60) * (2 * a[..., 1] - 1))
+            inner = (k > 0) & (k < n[:, None] - 1)
+            tilt = torch.where(inner & (a[..., 0] < cfg.tilt_share * d[:, None]), torch.where(a[..., 2] < 0.5, mag, -mag), 0.0)
+        ok, r = self._route(d, n, tilt)
         for _ in range(200):
             if bool(ok.all()):
                 break
-            ok2, r2 = self._route(d, n)
+            ok2, r2 = self._route(d, n, tilt)
             take = ok2 & ~ok
             r = {k: torch.where(take.view(-1, *[1] * (v.dim() - 1)), r2[k], v) for k, v in r.items()}
             ok = ok | ok2
         else:
             raise RuntimeError(f"no legal layout for {int((~ok).sum())} courses; enlarge the arena or soften the turns")
         p, head = r["p"], r["head"]
-        k = torch.arange(G, device=dev)[None]
+        tilt = r.get("tilt", torch.zeros(N, G, device=dev) if tilt is None else tilt)          # ready-made routes bring their own
         on = k < n[:, None]
         last = k == n[:, None] - 1
         nxt = torch.cat((head[:, 1:], head[:, -1:]), 1)
@@ -182,7 +208,7 @@ class Track(Course):
         rq = Re.expand(-1, -1, T).flatten(1)
         rel = Q[:, :, None] - gate_pos[:, None, :, :2]
         gx, gy = rel[..., 0] * cg[:, None] + rel[..., 1] * sg[:, None], rel[..., 1] * cg[:, None] - rel[..., 0] * sg[:, None]
-        over = torch.relu(gx.abs() - cfg.gate_clear)
+        over = torch.relu(gx.abs() - (cfg.gate_clear + cfg.tilt_clear * tilt.sin().abs()[:, None]))
         good = (over * over + gy * gy >= (rq[..., None] + cfg.corridor_half) ** 2) & (gx * gx + gy * gy >= (rq[..., None] + frame) ** 2)
         legal &= (good | ~on[:, None]).all(-1).view(N, S, T)
         # out of the way of every other leg, so an obstacle that has left the window is not on the racing line
@@ -208,7 +234,7 @@ class Track(Course):
             gate_pos=gate_pos, gate_yaw=gate_yaw, cyl_xy=xy[:, cy], cyl_r=cyl_r[:, cy], cyl_h=cyl_h[:, cy], cyl_on=son[:, cy],
             box_pos=torch.cat((xy[:, b], bz[:, b, None]), -1), box_half=half[:, b], box_yaw=(rand(G) * 2 - 1) * math.pi, box_on=son[:, b],
             start_pos=torch.cat((p[:, 0] + 0.3 * (2 * rand(2) - 1), 1.25 + 0.25 * (2 * rand(1) - 1)), 1),
-            start_yaw=head[:, 0] + 0.15 * (2 * rand() - 1), n_gates=n, gate_last=last.float())
+            start_yaw=head[:, 0] + 0.15 * (2 * rand() - 1), gate_tilt=tilt, n_gates=n, gate_last=last.float())
 
     # ------------------------------------------------------------------ checks
     def goal(self):
@@ -231,7 +257,7 @@ class Track(Course):
     def _select(self, gi, ci, bi):
         s = self.state
         return CourseState(
-            gate_pos=_gather(s.gate_pos, gi), gate_yaw=_gather(s.gate_yaw, gi),
+            gate_pos=_gather(s.gate_pos, gi), gate_yaw=_gather(s.gate_yaw, gi), gate_tilt=_gather(s.gate_tilt, gi),
             cyl_xy=_gather(s.cyl_xy, ci), cyl_r=_gather(s.cyl_r, ci), cyl_h=_gather(s.cyl_h, ci), cyl_on=_gather(s.cyl_on, ci),
             box_pos=_gather(s.box_pos, bi), box_half=_gather(s.box_half, bi), box_yaw=_gather(s.box_yaw, bi), box_on=_gather(s.box_on, bi),
             start_pos=s.start_pos, start_yaw=s.start_yaw)

@@ -131,35 +131,38 @@ class RaceEnv:
         self.top_speed = torch.where(mask, zf, self.top_speed)
 
     def _targets(self):
-        """Centres (N,G+2,3) and yaws (N,G+2): the gates in order, then two virtual points straight beyond the last one."""
+        """Centres (N,G+2,3), yaws and tilts (N,G+2): the gates in order, then two virtual points straight beyond the last one,
+        along its pass direction, with its frame."""
         st = self.course.state
         if self.long:
             n, G = self.goal[:, None], st.gate_yaw.shape[1]
             k = torch.arange(G + 2, device=self.device)[None]
             i = torch.minimum(k, n - 1)
-            yaw = st.gate_yaw.gather(1, i)
+            yaw, tilt = st.gate_yaw.gather(1, i), st.gate_tilt.gather(1, i)
             past = (k - n + 1).clamp(min=0)
             away = torch.where(past > 0, self.cfg.virtual_dist + 2.0 * (past - 1), 0.0)[..., None]
-            dirn = torch.stack([yaw.cos(), yaw.sin(), torch.zeros_like(yaw)], -1)
-            return st.gate_pos.gather(1, i[..., None].expand(-1, -1, 3)) + away * dirn, yaw
-        y2 = st.gate_yaw[:, 1]
-        dirn = torch.stack([torch.cos(y2), torch.sin(y2), torch.zeros_like(y2)], -1)
+            ct = tilt.cos()
+            dirn = torch.stack([ct * yaw.cos(), ct * yaw.sin(), tilt.sin()], -1)
+            return st.gate_pos.gather(1, i[..., None].expand(-1, -1, 3)) + away * dirn, yaw, tilt
+        y2, t2 = st.gate_yaw[:, 1], st.gate_tilt[:, 1]
+        dirn = torch.stack([t2.cos() * torch.cos(y2), t2.cos() * torch.sin(y2), t2.sin()], -1)
         v1 = st.gate_pos[:, 1] + dirn * self.cfg.virtual_dist
         pos = torch.cat([st.gate_pos, v1[:, None], (v1 + dirn * 2)[:, None]], 1)
-        return pos, torch.cat([st.gate_yaw, y2[:, None], y2[:, None]], 1)
+        return pos, torch.cat([st.gate_yaw, y2[:, None], y2[:, None]], 1), torch.cat([st.gate_tilt, t2[:, None], t2[:, None]], 1)
 
     def observe(self):
         s, st = self.sim, self.course.window(self.next_gate)
         R = quat_to_mat(s.quat)                       # body -> world
         wb = lambda v: torch.matmul(v, R)             # (N,K,3) world vectors -> body (v^T R)
-        tpos, tyaw = self._targets()
+        tpos, tyaw, ttilt = self._targets()
         ng = self.next_gate
         idx = torch.stack([ng, ng + 1], 1)
         c = torch.gather(tpos, 1, idx[..., None].expand(-1, -1, 3))
-        y = torch.gather(tyaw, 1, idx)
-        cy, sy = torch.cos(y)[..., None], torch.sin(y)[..., None]
-        k = self.corners
-        cw = torch.stack([c[..., 0:1] - sy * k[:, 1], c[..., 1:2] + cy * k[:, 1], c[..., 2:3] + k[:, 2]], -1)  # (N,2,4,3)
+        y, t = torch.gather(tyaw, 1, idx), torch.gather(ttilt, 1, idx)
+        cy, sy, ct, st_ = (f(a)[..., None] for a in (y, t) for f in (torch.cos, torch.sin))
+        k = self.corners                              # (0, y, z) in the gate frame: world = centre + y * left + z * top (course.to_gate)
+        cw = torch.stack([c[..., 0:1] - sy * k[:, 1] - st_ * cy * k[:, 2], c[..., 1:2] + cy * k[:, 1] - st_ * sy * k[:, 2],
+                          c[..., 2:3] + ct * k[:, 2]], -1)                                            # (N,2,4,3)
         corners = wb((cw - s.pos[:, None, None]).reshape(self.n, 8, 3)).reshape(self.n, -1) / 10
         vel = wb(s.vel[:, None])[:, 0] / 10
         oo = self.course.obstacle_obs(s.pos, st)      # (N,M,4)
@@ -202,7 +205,7 @@ class RaceEnv:
         s.step(a)
         out = self.course.check(s.last_path, self.next_gate)
         passed, missed, crashed = out["passed"], out["missed"], out["crashed"]
-        tpos, _ = self._targets()
+        tpos = self._targets()[0]
         tgt = torch.gather(tpos, 1, self.next_gate[:, None, None].expand(-1, 1, 3))[:, 0]
         d1 = (tgt - s.pos)
         dist = d1.norm(dim=1)

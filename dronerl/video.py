@@ -30,7 +30,7 @@ CHASE_DIST, CHASE_UP, CHASE_HFOV, FPV_HFOV = 2.3, 0.75, 75.0, 90.0
 HOLD = 0.6                       # s, the last frame is held so the outcome can be read
 TEXT, MUTED, ACCENT = (240, 243, 247), (165, 175, 188), (255, 214, 64)
 PANEL = (16, 20, 27)
-_FIELDS = ("gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on")
+_FIELDS = ("gate_pos", "gate_yaw", "gate_tilt", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on")
 _LONG = ("n_gates", "gate_last")      # only long tracks have these
 
 
@@ -64,7 +64,9 @@ def chase_poses(pos, quat, vel):
 
 
 class _Map:
-    """Top-down map, x to the right and y up. Static parts are drawn once. A long track is cropped to the course and fitted
+    """Top-down map, x to the right and y up. Static parts are drawn once. Upright gates are bars with an arrow in the pass
+    direction; tilted ones are drawn as their footprint, and steep ones (45 deg or more) carry a white triangle instead of the
+    arrow, pointing up the map when the gate is flown upwards and down the map when it is flown downwards. A long track is cropped to the course and fitted
     into width x height; gates and the drone keep the pixel size they have on the two-gate map, whatever the scale."""
 
     def __init__(self, course, cfg, pos, width, height, font):
@@ -111,10 +113,20 @@ class _Map:
             col, symbol = gate_style(i, i == n - 1, getattr(cfg, "marks", False))
             # lifted a little when marked: indigo would vanish on the dark map
             w2, col = cfg.gate_half + cfg.gate_border, rgb([0.25 + 0.75 * v for v in col] if getattr(cfg, "marks", False) else col)
-            a, b = self._rot(c, yaw, 0, w2 * u), self._rot(c, yaw, 0, -w2 * u)
-            dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
-            tip = [self._rot(c, yaw, u * x, u * y) for x, y in ((1.3, 0), (0.6, 0.4), (0.6, -0.4))]
-            dr.polygon([self.px(*p) for p in tip], fill=col)                        # required pass direction
+            tilt = float(getattr(course, "gate_tilt", torch.zeros(1, n))[0, i])
+            if tilt == 0:
+                a, b = self._rot(c, yaw, 0, w2 * u), self._rot(c, yaw, 0, -w2 * u)
+                dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
+            else:                                                                   # footprint: the top edge leans back by sin(tilt)
+                lean = -np.sin(tilt) * w2 * u
+                foot = [self._rot(c, yaw, sz * lean, sy * w2 * u) for sy, sz in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+                dr.polygon([self.px(*p) for p in foot], outline=col, width=4 * self.ss)
+            if abs(tilt) < np.pi / 4:
+                tip = [self._rot(c, yaw, u * x, u * y) for x, y in ((1.3, 0), (0.6, 0.4), (0.6, -0.4))]
+                dr.polygon([self.px(*p) for p in tip], fill=col)                    # required pass direction
+            else:                                                                   # up or down through it
+                (x, y), r, sgn = self.px(float(c[0]), float(c[1])), 0.55 * w2 * u * self.k * self.ss, 1 if tilt > 0 else -1
+                dr.polygon([(x, y - sgn * r), (x + 0.9 * r, y + sgn * 0.6 * r), (x - 0.9 * r, y + sgn * 0.6 * r)], fill=(250, 250, 250), outline=col)
             # number on the left of the gate; on a long track on the outside of the turn, away from the flight path
             right = long and 0 < i < n - 1 and float(torch.sin(course.gate_yaw[0, i + 1] - course.gate_yaw[0, i - 1])) > 0
             at = self.px(*self._rot(c, yaw, 0, (w2 + 0.9) * u * (-1 if right else 1)))
@@ -160,9 +172,10 @@ def top_view(course, cfg, title="", width=900, height=760):
     route = torch.cat((start[None], course.gate_pos[0, :n]))
     m = _Map(course, cfg, route, width, height, ImageFont.load_default(width // 50 * 2))
     img = m.draw(0, start[:2].tolist(), course.start_yaw[0])
-    z = course.gate_pos[0, :n, 2]
+    z, tilt = course.gate_pos[0, :n, 2], course.gate_tilt[0, :n]
+    steep = [f"{int((tilt > 0.785).sum())} flown up", f"{int((tilt < -0.785).sum())} down"] if (tilt.abs() > 0.785).any() else []
     ImageDraw.Draw(img).text((12, 10), f"{title}: {n} gates, {(route[1:] - route[:-1]).norm(dim=1).sum():.0f} m, gate heights {z.min():.1f} to "
-                             f"{z.max():.1f} m, {m.grid} m grid", fill=TEXT, font=ImageFont.load_default(width // 55))
+                             f"{z.max():.1f} m, {m.grid} m grid" + "".join(", " + x for x in steep), fill=TEXT, font=ImageFont.load_default(width // 55))
     return img
 
 
@@ -209,7 +222,7 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
             for f in _FIELDS:
                 if f.startswith(kind):
                     setattr(course, f, getattr(course, f)[:, keep])
-        for f in ("gate_pos", "gate_yaw", "gate_last"):
+        for f in ("gate_pos", "gate_yaw", "gate_tilt", "gate_last"):
             setattr(course, f, getattr(course, f)[:, :n_gates])
     T = pos.shape[0]
     cam, cam_q = chase_poses(pos, quat, vel)

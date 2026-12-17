@@ -1,7 +1,8 @@
 """Analytical batched ray-caster for the racing course, in plain PyTorch.
 
 Every ray direction is d = x_cam + u*y_cam + v*z_cam with a unit component along the optical axis, so the ray
-parameter t IS the metric depth along that axis. Each primitive is intersected in its own yaw frame (slab method),
+parameter t IS the metric depth along that axis. Each primitive is intersected in its own frame (slab method): yaw only for
+boxes, yaw then tilt for gates (course.to_gate),
 the nearest hit wins. Env-level quantities have shape (N,1,1) and broadcast against the (1,H,W) pixel grid.
 
 A gate is four bars, but they share one frame, so it is traced as (outer box) minus (square tunnel). That is exactly
@@ -19,6 +20,7 @@ import warnings
 import torch
 import torch.nn.functional as F
 
+from .course import to_gate
 from .mathutils import quat_mul, quat_rotate
 
 NEAR = 0.02      # m, hits closer than this are ignored
@@ -27,6 +29,8 @@ FAR = 100.0      # m, depth reported for sky and the clamp for everything else
 GATE_COLORS = ((1.00, 0.42, 0.05), (0.10, 0.45, 1.00))   # gate 1 orange, gate 2 blue
 # Marked long courses (TrackCfg.marks): colour i % 7 and symbol i % 4 for gate i, so 28 gates in a row all differ and neighbours
 # differ in both. The sign with the symbol stands on top of the frame. It is paint only: nothing collides with it.
+# On a gate tilted up by more than 45 deg it lies beyond the far edge instead (the frame's -z side), where a pilot climbing
+# towards the gate looks; diving gates have it there anyway (their +z side). Its symbol faces the approach side.
 RAINBOW = ((0.95, 0.08, 0.06), (1.00, 0.45, 0.00), (1.00, 0.92, 0.10), (0.10, 0.75, 0.20), (0.05, 0.55, 1.00), (0.22, 0.12, 0.72),
            (0.80, 0.25, 0.95))
 RAINBOW_NAMES = ("red", "orange", "yellow", "green", "blue", "indigo", "violet")
@@ -115,8 +119,8 @@ def _trace(packed, layout, u, v, pix, geom):
     """Returns rgb (N,H,W,3) in [0,1] and depth (N,H,W). `geom` and `layout` are static Python values."""
     h_in, border, depth, lo, hi, marks = geom
     app = {name: packed[:, k:k + size].view(-1, *shape) for name, k, size, shape in layout}
-    cam_pos, cam_quat, gate_pos, gate_yaw, cyl_xy, cyl_r, cyl_h, box_pos, box_half, box_yaw = (app[k] for k in (
-        "cam_pos", "cam_quat", "gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "box_pos", "box_half", "box_yaw"))
+    cam_pos, cam_quat, gate_pos, gate_yaw, gate_tilt, cyl_xy, cyl_r, cyl_h, box_pos, box_half, box_yaw = (app[k] for k in (
+        "cam_pos", "cam_quat", "gate_pos", "gate_yaw", "gate_tilt", "cyl_xy", "cyl_r", "cyl_h", "box_pos", "box_half", "box_yaw"))
     cyl_on, box_on = app["cyl_on"] > 0.5, app["box_on"] > 0.5
     drone_pos, drone_quat = app.get("drone_pos"), app.get("drone_quat")
     e = lambda x: x[:, None, None]                              # (N,) -> (N,1,1)
@@ -198,6 +202,11 @@ def _trace(packed, layout, u, v, pix, geom):
         rot = lambda p: (c * p[0] + s * p[1], c * p[1] - s * p[0], p[2])
         return rot(tuple(o[k] - e(centre[:, k]) for k in range(3))), rot(d), rot(L)
 
+    def gate_frame(yaw, tilt, centre):
+        cy, sy, ct, st = torch.cos(e(yaw)), torch.sin(e(yaw)), torch.cos(e(tilt)), torch.sin(e(tilt))
+        rot = lambda p: to_gate(*p, cy, sy, ct, st)
+        return rot(tuple(o[k] - e(centre[:, k]) for k in range(3))), rot(d), rot(L)
+
     # --- yawed boxes
     for i in range(box_yaw.shape[1]):
         ob, db, lb = yaw_frame(box_yaw[:, i], box_pos[:, i])
@@ -210,7 +219,7 @@ def _trace(packed, layout, u, v, pix, geom):
     # --- gates: outer box minus square tunnel
     h_out = h_in + border
     for i in range(gate_yaw.shape[1]):
-        og, dg, lg = yaw_frame(gate_yaw[:, i], gate_pos[:, i])
+        og, dg, lg = gate_frame(gate_yaw[:, i], gate_tilt[:, i], gate_pos[:, i])
         inv = tuple(_inv(x) for x in dg)
         c = tuple(-p * q for p, q in zip(og, inv))
         r = tuple(q.abs() for q in inv)
@@ -247,7 +256,8 @@ def _trace(packed, layout, u, v, pix, geom):
         s = 0.55 + 0.45 * shade(lam)
         face = tuple(s * torch.where(is_back, b * hatch, torch.where(on_x, f, b * 0.7)) for b, f in zip(base, front))
         if marks:                                               # sign: the board's faces lie in those of the frame
-            y, z = og[1] + fx * dg[1], og[2] + fx * dg[2] - h_out - SIGN_HALF
+            y, z = og[1] + fx * dg[1], og[2] + fx * dg[2]
+            z = torch.where(e(gate_tilt[:, i]) > math.pi / 4, -z, z) - h_out - SIGN_HALF       # far edge of steep upward gates
             ay, q, kind = y.abs(), y * y + z * z, SYMBOLS[i % 4]
             m, S = torch.maximum(ay, z.abs()), SIGN_HALF
             sym = {"plain": m < 0, "circle": q < (0.72 * S) ** 2, "square": m < 0.62 * S,
@@ -378,6 +388,8 @@ class Renderer:
             tensors = dict(cam_pos=cam_pos, cam_quat=cam_quat)
             for k in ("gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on"):
                 tensors[k] = getattr(s, k)
+            tilt = getattr(s, "gate_tilt", None)
+            tensors["gate_tilt"] = torch.zeros_like(s.gate_yaw) if tilt is None else tilt
             if getattr(s, "gate_last", None) is not None:
                 tensors["gate_last"] = s.gate_last
             tensors.update(self.appearance)

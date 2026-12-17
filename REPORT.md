@@ -39,7 +39,7 @@ The requested 100-episode evaluation (seed 1) gives 98 / 98 / @S100@% for the th
 
   *Measured on the checkpoint before the last consolidation run (78.6%). 1,000 episodes per cell for "half the drag", 2,000 for the others.
 
-- **Fine-tuning from demonstrations makes things worse.** Cloning 300 synthetic flights gives 57–63%. Every PPO fine-tune then reduced it, with the best final result 52% and most far lower. I suspected an untrained critic, but training the critic first did not help (final 27% and 7%). The cause is unknown. No human flight log has been tried.
+- **Fine-tuning from demonstrations makes things worse.** Cloning 300 synthetic flights gives 57–63%. Every PPO fine-tune then reduced it, ending at 4–33%. I suspected an untrained critic, but training the critic first did not help (final 27% and 7%). Small batches may be part of it: these were short CPU runs, and the RL-trained teacher also lost ground in the same setup. The cause is not established. No human flight log has been tried.
 - **The last 4% of teacher failures** cluster on particular layouts. I did not establish whether some of those are impossible to fly.
 - **Nothing has been tested on real hardware or against real flight data.** CUDA is also untested.
 - **Reproducibility:** the teacher came from a chain of resumed runs with fixes in between. The from-scratch command in the README has not been run end to end.

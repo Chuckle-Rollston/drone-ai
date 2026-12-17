@@ -136,3 +136,12 @@
 - s2b selection eval: success 0.629, lap 1.725 s
 - s2b selection eval: success 0.662, lap 1.722 s
 - s2b selection eval: success 0.703, lap 1.738 s
+
+## 2026-12-18 04:25 - check-in: student 78.6%, one more consolidation run (s2c), report drafted
+- s2b finished at 04:06. checkpoints/student.pt, 4000 fresh episodes (seeds 11, 12): 78.0% and 79.1%, lap avg 1.72 s. Half difficulty: 93.9% (1000 episodes). It was still improving, so s2c resumes it for 1200 iterations at learning rate 2.5e-4, due ~05:25. ~11 GB.
+- 100-episode evaluations (seed 1): teacher 98%, teacher_vision 98%, student 82%. Saved in results/.
+- Student replays reviewed (best, median, failure): physical, controlled stop; the failure clips a cylinder that hid gate 2.
+- **Drag matters more than expected.** Half drag on all axes: teacher 86.9%, student 45.3%. Double drag: student 42.1%. Without axial drag: 76.2% / 34.0%. Axial drag is partly an assumption, so this is the main sim-to-real risk. See results/drag_dependence.txt.
+- Critic warm-up tested on the behaviour clone (2048 envs, CPU, 60 warm-up iterations): 62.8% falls to 26.8% (default settings) and 7.4% (gentle settings) once the actor trains. So an untrained critic was not the (only) cause.
+- Mistake: first launch of that test failed on zsh word splitting, rerun under bash.
+- Next: evaluate s2c on fresh seeds, finish the report.

@@ -44,6 +44,7 @@ Each run writes `metrics.jsonl`, `best.pt`, `last.pt` and a copy of its source t
 .venv/bin/python scripts/bc.py demos_folder --name bc1
 .venv/bin/python scripts/train.py --name bc1_rl --resume runs/bc1/bc.pt --critic-warmup 30
 ```
+Warning: in every test so far the last step made the clone worse, with or without the critic warm-up. See REPORT.md.
 
 ## Layout
 | Path | What |

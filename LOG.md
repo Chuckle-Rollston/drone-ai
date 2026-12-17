@@ -130,3 +130,9 @@
 - s2b selection eval: success 0.555, lap 1.722 s
 - s2b selection eval: success 0.602, lap 1.727 s
 - it 2030 t 7170s beta 0.00 act 0.0089 aux 0.0039 succ 0.758 g. Healthy, left running.
+
+## 2026-12-18 03:01 - check-in: student run
+- Checked the gap between the student's training figure (~75%) and evaluation (~61%): rolling evaluation gives 61% at full and 89% at half difficulty, so the gap is the easier training mix, not a bug.
+- s2b selection eval: success 0.629, lap 1.725 s
+- s2b selection eval: success 0.662, lap 1.722 s
+- s2b selection eval: success 0.703, lap 1.738 s

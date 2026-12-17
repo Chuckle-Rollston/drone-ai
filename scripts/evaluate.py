@@ -5,6 +5,7 @@ import argparse, json, os, sys
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from dronerl.courses import track_cfg
 from dronerl.evaluate import evaluate
 from dronerl.policies import load_policy
 from dronerl.track import TrackCfg
@@ -18,9 +19,11 @@ p.add_argument("--device", default="mps" if torch.backends.mps.is_available() el
 p.add_argument("--json", default=None)
 p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gates instead of the two-gate course")
 p.add_argument("--gates", type=int, default=0, help="long courses with exactly this many gates")
+p.add_argument("--course", default=None, help="fly this course file (scripts/make_courses.py) in every episode")
+p.add_argument("--marks", action="store_true", help="long courses: rainbow gates with symbols; a course file decides for itself")
 a = p.parse_args()
 r = evaluate(load_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed,
-             course_cfg=TrackCfg(fixed_gates=a.gates) if a.long or a.gates else None)
+             course_cfg=track_cfg(a.course) if a.course else TrackCfg(fixed_gates=a.gates, marks=a.marks) if a.long or a.gates else None)
 pct = lambda x: f"{100 * x:.1f}%"
 print(f"episodes       {r['episodes']} (difficulty {r['difficulty']}, seed {a.seed})")
 for k in ("success_rate", "crash_rate", "miss_rate", "timeout_rate", "gate1_rate"):

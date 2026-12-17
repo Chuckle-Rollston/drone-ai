@@ -25,8 +25,27 @@ NEAR = 0.02      # m, hits closer than this are ignored
 FAR = 100.0      # m, depth reported for sky and the clamp for everything else
 
 GATE_COLORS = ((1.00, 0.42, 0.05), (0.10, 0.45, 1.00))   # gate 1 orange, gate 2 blue
+# Marked long courses (TrackCfg.marks): colour i % 7 and symbol i % 4 for gate i, so 28 gates in a row all differ and neighbours
+# differ in both. The sign with the symbol stands on top of the frame. It is paint only: nothing collides with it.
+RAINBOW = ((0.95, 0.08, 0.06), (1.00, 0.45, 0.00), (1.00, 0.92, 0.10), (0.10, 0.75, 0.20), (0.05, 0.55, 1.00), (0.22, 0.12, 0.72),
+           (0.80, 0.25, 0.95))
+RAINBOW_NAMES = ("red", "orange", "yellow", "green", "blue", "indigo", "violet")
+SYMBOLS = ("plain", "circle", "triangle", "square")
+SIGN_HALF = 0.75                 # m
 CYL_COLORS = ((0.80, 0.16, 0.20), (0.62, 0.20, 0.62), (0.75, 0.62, 0.14), (0.16, 0.55, 0.40))
 BOX_COLORS = ((0.50, 0.33, 0.22), (0.42, 0.42, 0.50))
+
+
+def gate_style(i, last, marks):
+    """(colour, symbol) of gate i, for drawings outside the renderer. The finish is the blue gate, or "finish" (chequered sign)."""
+    if not marks:
+        return GATE_COLORS[int(last)], "plain"
+    return RAINBOW[i % 7], "finish" if last else SYMBOLS[i % 4]
+
+
+def sign_ink(i):
+    """Symbol colour that stands out from rainbow colour i: dark on orange, yellow and green, white on the others."""
+    return 0.03 if i % 7 in (1, 2, 3) else 1.0
 
 
 def fpv_camera_pose(pos, quat, uptilt_deg, offset=(0.0, 0.0, 0.0)):
@@ -94,7 +113,7 @@ def _pack(tensors, n):
 
 def _trace(packed, layout, u, v, pix, geom):
     """Returns rgb (N,H,W,3) in [0,1] and depth (N,H,W). `geom` and `layout` are static Python values."""
-    h_in, border, depth, lo, hi = geom
+    h_in, border, depth, lo, hi, marks = geom
     app = {name: packed[:, k:k + size].view(-1, *shape) for name, k, size, shape in layout}
     cam_pos, cam_quat, gate_pos, gate_yaw, cyl_xy, cyl_r, cyl_h, box_pos, box_half, box_yaw = (app[k] for k in (
         "cam_pos", "cam_quat", "gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "box_pos", "box_half", "box_yaw"))
@@ -215,7 +234,9 @@ def _trace(packed, layout, u, v, pix, geom):
         rim = torch.maximum(hy.abs(), hz.abs()) < h_in + 0.22 * border
         hatch = torch.floor((hy + hz) * 5.0)
         hatch = (hatch - 2 * torch.floor(hatch * 0.5)) * 0.45 + 0.12
-        if "gate_last" in app:                                  # long track: the finish gate has the second colour
+        if marks:
+            base = rgb_of(app["gate"][:, i % 7])
+        elif "gate_last" in app:                                # long track: the finish gate has the second colour
             k = app["gate_last"][:, i, None]
             base = rgb_of(app["gate"][:, 0] * (1 - k) + app["gate"][:, 1] * k)
         else:
@@ -225,6 +246,19 @@ def _trace(packed, layout, u, v, pix, geom):
         # the frame is partly self-lit (racing gates are bright fabric or LED), so it never goes black in shade
         s = 0.55 + 0.45 * shade(lam)
         face = tuple(s * torch.where(is_back, b * hatch, torch.where(on_x, f, b * 0.7)) for b, f in zip(base, front))
+        if marks:                                               # sign: the board's faces lie in those of the frame
+            y, z = og[1] + fx * dg[1], og[2] + fx * dg[2] - h_out - SIGN_HALF
+            ay, q, kind = y.abs(), y * y + z * z, SYMBOLS[i % 4]
+            m, S = torch.maximum(ay, z.abs()), SIGN_HALF
+            sym = {"plain": m < 0, "circle": q < (0.72 * S) ** 2, "square": m < 0.62 * S,
+                   "triangle": (z > -0.62 * S) & (1.75 * ay + z < 0.8 * S)}[kind]
+            chk = torch.floor(y / (0.5 * S)) + torch.floor(z / (0.5 * S))
+            fin = e(app["gate_last"][:, i]) > 0.5               # finish: chequered sign instead of a symbol
+            ink = torch.where(fin, torch.where(chk - 2 * torch.floor(chk * 0.5) > 0.5, 1.0, 0.03), sign_ink(i))
+            sym, s, back = sym | fin, 0.55 + 0.45 * shade(sgn[0]), dg[0] < 0
+            sign = (m < S) & (fx > NEAR)                        # a ray through both meets the sign first
+            face = tuple(torch.where(sign, s * torch.where(back, 0.2 * b, torch.where(sym, ink, b)), f) for b, f in zip(base, face))
+            ok, t = ok | sign, torch.where(sign, fx, t)
         hit = ok & (t < best)
         col = _pick(hit, face, col)
         best = torch.where(hit, t, best)
@@ -282,13 +316,13 @@ class Renderer:
         self.v = (-(torch.arange(height, device=device, dtype=torch.float32) + 0.5 - height / 2) / self.focal)[None, :, None]
         c = course_cfg
         self.geom = (float(c.gate_half), float(c.gate_border), float(c.gate_depth),
-                     tuple(map(float, c.bounds_lo)), tuple(map(float, c.bounds_hi)))
+                     tuple(map(float, c.bounds_lo)), tuple(map(float, c.bounds_hi)), getattr(c, "marks", False))
         self.compile = compile
         self._compiled = None
         self._gen = torch.Generator(device=self.device).manual_seed(seed)
         light = torch.tensor([-0.45, 0.35, 0.82])
         default = dict(
-            gate=torch.tensor(GATE_COLORS),
+            gate=torch.tensor(RAINBOW if self.geom[-1] else GATE_COLORS),
             cyl=torch.tensor([CYL_COLORS[i % 4] for i in range(max(1, c.num_cyl))]),
             box=torch.tensor([BOX_COLORS[i % 2] for i in range(max(1, c.num_box))]),
             ground_a=torch.tensor([0.24, 0.30, 0.24]), ground_b=torch.tensor([0.50, 0.56, 0.46]),
@@ -316,7 +350,8 @@ class Renderer:
             r = torch.rand(shape, device=self.device, generator=self._gen) * 2 - 1
             return r * lv.view(-1, *[1] * (len(shape) - 1))
 
-        for key, amp in dict(gate=0.22, cyl=0.45, box=0.45, ground_a=0.22, ground_b=0.3, wall=0.3, horizon=0.2,
+        # rainbow neighbours are as little as 0.37 apart in their most different channel, so at 0.22 they could swap
+        for key, amp in dict(gate=0.12 if self.geom[-1] else 0.22, cyl=0.45, box=0.45, ground_a=0.22, ground_b=0.3, wall=0.3, horizon=0.2,
                              zenith=0.3).items():
             put(key, (base[key] + amp * rand(key)).clamp(0.02, 1.0))
         light = base["light"] + 0.9 * rand("light")

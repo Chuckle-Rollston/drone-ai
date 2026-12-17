@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .course import CourseCfg
 from .mathutils import quat_rotate
-from .render import BOX_COLORS, CYL_COLORS, GATE_COLORS, Renderer, fpv_camera_pose
+from .render import BOX_COLORS, CYL_COLORS, Renderer, fpv_camera_pose, gate_style
 
 DT = 0.01
 CHASE_DIST, CHASE_UP, CHASE_HFOV, FPV_HFOV = 2.3, 0.75, 75.0, 90.0
@@ -108,14 +108,29 @@ class _Map:
         u = self.unit
         for i in range(n):
             c, yaw = course.gate_pos[0, i], course.gate_yaw[0, i]
-            w2, col = cfg.gate_half + cfg.gate_border, rgb(GATE_COLORS[int(i == n - 1)])
+            col, symbol = gate_style(i, i == n - 1, getattr(cfg, "marks", False))
+            # lifted a little when marked: indigo would vanish on the dark map
+            w2, col = cfg.gate_half + cfg.gate_border, rgb([0.25 + 0.75 * v for v in col] if getattr(cfg, "marks", False) else col)
             a, b = self._rot(c, yaw, 0, w2 * u), self._rot(c, yaw, 0, -w2 * u)
             dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
             tip = [self._rot(c, yaw, u * x, u * y) for x, y in ((1.3, 0), (0.6, 0.4), (0.6, -0.4))]
             dr.polygon([self.px(*p) for p in tip], fill=col)                        # required pass direction
             # number on the left of the gate; on a long track on the outside of the turn, away from the flight path
             right = long and 0 < i < n - 1 and float(torch.sin(course.gate_yaw[0, i + 1] - course.gate_yaw[0, i - 1])) > 0
-            dr.text(self.px(*self._rot(c, yaw, 0, (w2 + 0.9) * u * (-1 if right else 1))), str(i + 1), fill=col, font=font, anchor="mm")
+            at = self.px(*self._rot(c, yaw, 0, (w2 + 0.9) * u * (-1 if right else 1)))
+            dr.text(at, str(i + 1), fill=col, font=font, anchor="mm")
+            if symbol == "finish":                                                  # chequered line across the finish gate
+                for j in range(6):
+                    q = [self._rot(c, yaw, 0, w2 * u * (1 - (j + e) / 3)) for e in (0, 1)]
+                    dr.line([self.px(*p) for p in q], fill=(250, 250, 250) if j % 2 else (10, 10, 10), width=3 * self.ss)
+            elif symbol != "plain":                                                 # the gate's symbol drawn round its number
+                r, (x, y) = 0.75 * font.size, at
+                if symbol == "circle":
+                    dr.ellipse([x - r, y - r, x + r, y + r], outline=col, width=self.ss)
+                elif symbol == "square":
+                    dr.rectangle([x - r, y - r, x + r, y + r], outline=col, width=self.ss)
+                else:
+                    dr.polygon([(x, y - 1.9 * r), (x + 1.6 * r, y + 0.9 * r), (x - 1.6 * r, y + 0.9 * r)], outline=col, width=self.ss)
         self.trail = [self.px(*p) for p in pos[:, :2].tolist()]
         dr.line(self.trail, fill=(88, 99, 114), width=self.ss)                      # whole flight, faint
         self.base = img
@@ -137,6 +152,18 @@ class _Map:
         dr.polygon([self.px(*self._rot(c, yaw, self.unit * p[0], self.unit * p[1])) for p in ((0.95, 0), (-0.55, 0.55), (-0.25, 0), (-0.55, -0.55))],
                    fill=(255, 255, 255))
         return img.resize(self.size, Image.LANCZOS)
+
+
+def top_view(course, cfg, title="", width=900, height=760):
+    """Map of course 0 without a flight, as a PIL image: the faint line joins start and gates, the white arrow is the start."""
+    n, start = int(course.n_gates[0]), course.start_pos[0]
+    route = torch.cat((start[None], course.gate_pos[0, :n]))
+    m = _Map(course, cfg, route, width, height, ImageFont.load_default(width // 50 * 2))
+    img = m.draw(0, start[:2].tolist(), course.start_yaw[0])
+    z = course.gate_pos[0, :n, 2]
+    ImageDraw.Draw(img).text((12, 10), f"{title}: {n} gates, {(route[1:] - route[:-1]).norm(dim=1).sum():.0f} m, gate heights {z.min():.1f} to "
+                             f"{z.max():.1f} m, {m.grid} m grid", fill=TEXT, font=ImageFont.load_default(width // 55))
+    return img
 
 
 def stick_xy(action):

@@ -168,3 +168,8 @@
 - Saved as checkpoints/teacher_long.pt; results in results/teacher_long_*.json.
 - The shortest-path comparison (worktree agent-a0be78ec7def1a8a4) started from this checkpoint at 09:57 and runs until about 15:00.
 - media/3plus_gates remade from teacher_long.pt (26 min alongside the path run): now every setting has a success video, including 12 and 24 gates hard (82% and 59% of 100 sampled courses). Frames checked.
+
+## 2026-12-18 11:05 - themed courses merged into long-courses
+- Merged worktree-agent-a973c213831c2f7c8 (82504d8): courses from geometry in JSON files with a rule check and pictures (dronerl/courses.py, scripts/make_courses.py, media/courses/), and optional rainbow gates with symbols (`--marks`, off by default). Clean merge; 183 tests pass. teacher_long.pt on seed 11 still gives 87.8%, so nothing changed for existing courses.
+- teacher_long.pt on the seven themed courses (500 episodes each, seed 21, full randomisation; in brackets the half-trained l1a copy the course agent used): sprint 8 gates 93.2% (78), hairpins 14 gates 90.0% (26), zigzag 12 gates 85.6% (51), slalom 10 gates 82.4% (34), stairs 9 gates 78.8% (38), spiral 18 gates 76.6% (49), oval 14 gates 69.2% (51).
+- Not merged yet: the shortest-path reward (waiting for its comparison runs, ~15:00) and tilted/horizontal gates (worktree-agent-ae212113065ec7e23, built on the themed-course branch; its training run t1a is queued after the path runs).

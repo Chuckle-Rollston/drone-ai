@@ -23,6 +23,7 @@ p.add_argument("--episodes", type=int, default=100, help="flights sampled per se
 p.add_argument("--seed", type=int, default=12345)
 p.add_argument("--slowmo", type=float, default=2.0)
 p.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
+p.add_argument("--marks", action="store_true", help="rainbow gates with symbols and a chequered finish")
 a = p.parse_args()
 os.makedirs(a.out, exist_ok=True)
 path = lambda name: os.path.join(a.out, name)
@@ -40,7 +41,7 @@ for n, diff, d in SETTINGS:
     for old in (stem + ".mp4", stem + ".gif", stem + "_crash.mp4"):      # nothing from an earlier checkpoint may survive
         if os.path.exists(path(old)):
             os.remove(path(old))
-    res, tr, env, ok, lap = evaluate(policy, a.episodes, d, a.device, a.seed, course_cfg=TrackCfg(fixed_gates=n), record=True)
+    res, tr, env, ok, lap = evaluate(policy, a.episodes, d, a.device, a.seed, course_cfg=TrackCfg(fixed_gates=n, marks=a.marks), record=True)
     rate = f"{int(ok.sum())} of {a.episodes} ({100 * res['success_rate']:.0f}%)"
     rates.append(f"| {n} | {diff} | {rate} | {res['gates_passed_avg']:.1f} | " + (f"{res['avg_lap_s']:.2f} s |" if ok.any() else "- |"))
     i = choose(lap, ok)
@@ -74,7 +75,7 @@ Checkpoint: `{a.checkpoint}`{f" (iteration {it})" if it is not None else ""}. Ma
 - Easy is difficulty 0: no obstacles, small turns. Hard is difficulty 1: obstacles, sharp turns, wind, pushes and a randomised drone.
 - Success means every gate in order and direction, then slowing down without a crash. Time is from the start to the last gate.
 - Each success video is the median-time flight among the successes of {a.episodes} random courses, not the best one. The crash is the one of median length.
-- The mp4 files play at 1/{a.slowmo:g} speed, the GIF at real speed. The last gate is blue, all others are orange.
+- The mp4 files play at 1/{a.slowmo:g} speed, the GIF at real speed. {"Gates go through the rainbow in order, with symbols; the finish is chequered." if a.marks else "The last gate is blue, all others are orange."}
 
 | Video | Gates | Difficulty | This flight | Success rate of the setting |
 |---|---|---|---|---|

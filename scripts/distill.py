@@ -10,7 +10,8 @@ sys.path.insert(0, root)
 from dronerl.env import RaceEnv
 from dronerl.evaluate import evaluate
 from dronerl.policies import load_teacher
-from dronerl.student import FRAME_EVERY, Sensors, Student, StudentPolicy, aux_targets
+from dronerl.student import AUX_DIM, FRAME_EVERY, MARK_DIM, Sensors, Student, StudentPolicy, aux_targets, mark_targets
+from dronerl.track import TrackCfg
 
 p = argparse.ArgumentParser()
 p.add_argument("--name", required=True)
@@ -27,18 +28,27 @@ p.add_argument("--resume", default=None)
 p.add_argument("--eval-every", type=int, default=200)
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--device", default="mps")
+p.add_argument("--long", action="store_true", help="long courses; needs a teacher trained on them")
+p.add_argument("--max-gates", type=int, default=12, help="with --long: the renderer's cost grows with this")
+p.add_argument("--marks", action="store_true", help="with --long: rainbow gates with symbols, and the next gate's mark as an extra target")
 a = p.parse_args()
 
 out = os.path.join("runs", a.name)
 os.makedirs(out, exist_ok=True)
 shutil.copytree(os.path.join(root, "dronerl"), os.path.join(out, "src"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 torch.manual_seed(0)
-env = RaceEnv(a.envs, a.device, seed=100)
+if a.marks and not a.long:
+    p.error("--marks needs --long")
+ccfg = TrackCfg(max_gates=a.max_gates, marks=a.marks) if a.long else None
+env = RaceEnv(a.envs, a.device, course_cfg=ccfg, seed=100)
 env.max_difficulty = a.difficulty
+if a.long:
+    env.renew_bank()
+targets = lambda: torch.cat([aux_targets(env), mark_targets(env)], 1) if a.marks else aux_targets(env)
 env.reset_mask(torch.ones(a.envs, dtype=torch.bool, device=env.device))
 obs, _ = env.observe()
 teacher, _ = load_teacher(a.teacher, a.device)
-net = Student().to(a.device)
+net = Student(aux=AUX_DIM + MARK_DIM * a.marks).to(a.device)
 if a.resume:
     net.load_state_dict(torch.load(a.resume, map_location=a.device, weights_only=False)["net"])
 opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-5)
@@ -71,7 +81,7 @@ for it in range(1, a.iters + 1):
             h = h * (~done)[:, None]
             mu, h = net.core(feat, v, h)
             ta = teacher.act_mean(obs).clamp(-1, 1)
-            vecs.append(v); acts.append(ta); auxs.append(aux_targets(env))
+            vecs.append(v); acts.append(ta); auxs.append(targets())
             act = torch.where(use_teacher[:, None], ta, mu) + 0.05 * torch.randn_like(mu)
             obs, _, _, done, _, _ = env.step(act)
             use_teacher = torch.where(done, torch.rand(a.envs, device=env.device) < beta, use_teacher)
@@ -108,7 +118,7 @@ for it in range(1, a.iters + 1):
             sys.exit("memory limit reached")
     if it % a.eval_every == 0 or it == a.iters:
         save(os.path.join(out, "last.pt"), it=it)
-        e = evaluate(StudentPolicy(net), 512, 1.0, a.device, seed=777)
+        e = evaluate(StudentPolicy(net), 512, 1.0, a.device, seed=777, course_cfg=ccfg)
         score = e["success_rate"] - 0.05 * (e["avg_lap_s"] or 10)
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:

@@ -39,6 +39,8 @@ Failures are crashes, mostly into gate frames; there are no timeouts. Success fa
 On 24-gate courses the easier setting scores lower (55.7%). To fit that many gates in the arena, the generator forces 70° turns everywhere, and without obstacles the drone flies faster (0.71 s per gate).
 Videos: `media/3plus_gates/`.
 
+On seven hand-designed courses (`media/courses/`, 500 episodes each): sprint (8 gates) 93%, hairpins (14) 90%, zigzag (12) 86%, slalom (10) 82%, stairs (9) 79%, spiral (18) 77%, oval (14) 69%.
+
 ## What works
 - **Full pipeline on the Mac:** physics, course, camera, learner, evaluation and replay all run on the M4 Max GPU. The teacher trains at about 270,000 steps per second (125,000 with the obstacle encoder). Memory stayed below about 18 GB.
 - **Teacher robustness:** success stays above 90% with 50 ms latency, 50 ms motor lag, 15% extra mass, 15% more or less thrust, or 30% weaker rate control.

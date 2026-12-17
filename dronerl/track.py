@@ -33,12 +33,14 @@ class TrackCfg(CourseCfg):
     leg_clear: float = 8.0       # between legs that do not share a gate
     window_cyl: int = 4          # observation slots, as in the two-gate course
     window_box: int = 2
+    marks: bool = False         # the renderer colours gates in rainbow order and adds symbols (render.gate_style)
+    layout: object = None        # TrackState of ready-made courses (courses.load): flown in turn instead of random ones
 
 
 @dataclass
 class TrackState(CourseState):   # gate_* (N,G), cyl_* (N,2G), box_* (N,G); gates from n_gates on are copies far below ground
     n_gates: torch.Tensor = None     # (N,)
-    gate_last: torch.Tensor = None   # (N,G) 1 for the finish gate; the renderer paints it blue and all others orange
+    gate_last: torch.Tensor = None   # (N,G) 1 for the finish gate; the renderer paints it blue and all others orange, unless cfg.marks
 
 
 def _gather(x, idx):
@@ -51,7 +53,7 @@ class Track(Course):
     def __init__(self, num_envs, device, cfg: TrackCfg | None = None, seed: int = 0):
         self.num_envs, self.device = num_envs, torch.device(device)
         self.cfg = cfg = cfg or TrackCfg()
-        self.G = cfg.fixed_gates or cfg.max_gates
+        self.G = cfg.layout.gate_yaw.shape[1] if cfg.layout else cfg.fixed_gates or cfg.max_gates
         self.gen = torch.Generator(device=self.device)
         self.gen.manual_seed(seed)
         self._lo = torch.tensor(cfg.bounds_lo, dtype=torch.float32, device=self.device)
@@ -81,6 +83,9 @@ class Track(Course):
             setattr(self.state, k, torch.where(mask.view(-1, *([1] * (v.dim() - 1))), v, o))
 
     def sample(self, difficulty, chunk=1024) -> TrackState:
+        if self.cfg.layout:
+            i = torch.arange(len(difficulty), device=self.device) % len(self.cfg.layout.n_gates)
+            return TrackState(**{k: v.to(self.device)[i] for k, v in vars(self.cfg.layout).items()})
         parts = [vars(self._sample_chunk(d)) for d in difficulty.to(torch.float32).clamp(0, 1).split(chunk)]
         return TrackState(**{k: torch.cat([p[k] for p in parts]) for k in parts[0]})
 

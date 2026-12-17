@@ -61,6 +61,10 @@ if a.resume:
     if "opt" in ck and not missing.missing_keys:
         ppo.opt.load_state_dict(ck["opt"])
         ppo.lr = ck["lr"]
+    if a.critic_warmup:    # the stored rate is the previous run's final, tiny one, and it does not adapt during the warm-up
+        ppo.lr = pcfg.lr
+        for g in ppo.opt.param_groups:
+            g["lr"] = ppo.lr
     env.set_curriculum(a.start_difficulty if a.long else max(a.start_difficulty, ck.get("difficulty", 0.0)))
 env.reset_mask(torch.ones(a.envs, dtype=torch.bool, device=env.device))
 ppo.obs, ppo.priv = env.observe()
@@ -73,7 +77,7 @@ def save(path, **kw):
 
 
 log = open(os.path.join(out, "metrics.jsonl"), "a")
-ema, t0, LR_MAX = None, time.time(), pcfg.lr_max
+ema, stepped, batches, t0, LR_MAX = None, -99, 0, time.time(), pcfg.lr_max
 for it in range(1, a.iters + 1):
     t = time.time()
     if a.lr_decay_from and it > a.lr_decay_from:
@@ -87,11 +91,15 @@ for it in range(1, a.iters + 1):
     D = ppo.collect()
     m = ppo.update(D)
     s = env.pop_stats()
-    if s["hard_episodes"] > 200:    # just after a step up, nothing has finished at the new level yet
+    # Just after a step up, the first flights to finish at the new level are early crashes and short courses: let one typical
+    # long flight pass before counting, and ask for three batches before the next step.
+    settle = int((6 + 14 * env.max_difficulty) * 48 / pcfg.horizon) if a.long else 0
+    if s["hard_episodes"] > 200 and it - stepped > settle:
+        batches += 1
         ema = s["hard_success"] if ema is None else 0.9 * ema + 0.1 * s["hard_success"]
-        if ema > a.up and env.max_difficulty < 1:
+        if ema > a.up and env.max_difficulty < 1 and batches >= (3 if a.long else 1):
             env.set_curriculum(min(1.0, env.max_difficulty + 0.02))
-            ema = None    # measure the new level afresh
+            ema, stepped, batches = None, it, 0    # measure the new level afresh
     rss = psutil.Process().memory_info().rss / 1e9
     gpu = torch.mps.driver_allocated_memory() / 1e9 if a.device == "mps" else 0.0
     row = dict(it=it, t=round(time.time() - t0), difficulty=round(env.max_difficulty, 3), sps=round(a.envs * pcfg.horizon / (time.time() - t)),

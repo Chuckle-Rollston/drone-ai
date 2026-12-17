@@ -27,6 +27,9 @@ p.add_argument("--critic-warmup", type=int, default=0, help="iterations that tra
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gates")
+p.add_argument("--tilt", type=float, default=0.0, help="long courses: share of tilted inner gates to reach (TrackCfg.tilt_share)")
+p.add_argument("--tilt-start", type=float, default=0.0, help="share to start from; it rises by --tilt-step like the difficulty, once that is 1")
+p.add_argument("--tilt-step", type=float, default=0.05)
 p.add_argument("--track", nargs="*", default=[], help="override TrackCfg fields, e.g. max_gates=8")
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
 a = p.parse_args()
@@ -48,6 +51,10 @@ ccfg = TrackCfg() if a.long else None
 for kv in a.track:
     k, v = kv.split("=")
     setattr(ccfg, k, type(getattr(ccfg, k))(float(v)))
+if a.tilt:
+    assert a.long, "--tilt needs --long"
+    ccfg.tilt_share = a.tilt_start
+eval_cfg = TrackCfg(**{**vars(ccfg), "tilt_share": a.tilt}) if a.long else None    # selection always on the final mix
 env = RaceEnv(a.envs, a.device, ecfg, ccfg, seed=a.seed)
 env.set_curriculum(a.start_difficulty)
 env.retry_prob = a.retry
@@ -71,7 +78,7 @@ ppo.obs, ppo.priv = env.observe()
 
 
 def save(path, **kw):
-    torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty,
+    torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty, tilt=ccfg.tilt_share if a.long else 0.0,
                     env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), **kw), path + ".tmp")
     os.replace(path + ".tmp", path)
 
@@ -100,14 +107,18 @@ for it in range(1, a.iters + 1):
         if ema > a.up and env.max_difficulty < 1 and batches >= (3 if a.long else 1):
             env.set_curriculum(min(1.0, env.max_difficulty + 0.02))
             ema, stepped, batches = None, it, 0    # measure the new level afresh
+        elif ema > a.up and a.long and ccfg.tilt_share < a.tilt and batches >= 3:
+            ccfg.tilt_share = min(a.tilt, ccfg.tilt_share + a.tilt_step)
+            env.renew_bank()
+            ema, stepped, batches = None, it, 0
     rss = psutil.Process().memory_info().rss / 1e9
     gpu = torch.mps.driver_allocated_memory() / 1e9 if a.device == "mps" else 0.0
-    row = dict(it=it, t=round(time.time() - t0), difficulty=round(env.max_difficulty, 3), sps=round(a.envs * pcfg.horizon / (time.time() - t)),
+    row = dict(it=it, t=round(time.time() - t0), difficulty=round(env.max_difficulty, 3), tilt=round(ccfg.tilt_share, 3) if a.long else 0.0, sps=round(a.envs * pcfg.horizon / (time.time() - t)),
                rss=round(rss, 1), gpu=round(gpu, 1), **{k: round(v, 5) for k, v in {**s, **m}.items()})
     log.write(json.dumps(row) + "\n")
     log.flush()
     if it % 10 == 0:
-        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} succ {s['success']:.3f} hard {s['hard_success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} " + (f"per-gate {s['per_gate']:.4f} gates {s['gates']:.1f} " if a.long else "") +
+        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} " + (f"tilt {row['tilt']:.2f} " if a.tilt else "") + f"succ {s['success']:.3f} hard {s['hard_success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} " + (f"per-gate {s['per_gate']:.4f} gates {s['gates']:.1f} " if a.long else "") +
               f"to {s['timeout']:.3f} lap {s['lap']:.2f} vmax {s['top_speed']:.1f} ret {s['ret']:.1f} std {m['std']:.2f} lr {m['lr']:.1e} kl {m['kl']:.3f} "
               f"vl {m['v_loss']:.3f} sps {row['sps']} rss {rss:.1f} gpu {gpu:.1f}", flush=True)
     if not all(x == x for x in m.values()):
@@ -117,7 +128,7 @@ for it in range(1, a.iters + 1):
         sys.exit("memory limit reached")
     if it % a.eval_every == 0 or it == a.iters:
         save(os.path.join(out, "last.pt"), it=it)
-        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=ccfg)    # reported results use other seeds
+        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=eval_cfg)    # reported results use other seeds
         score = e["success_rate"] - 0.05 * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:

@@ -216,3 +216,14 @@ def test_corner_observations_are_body_frame(next_gate):
         for k, (y, z) in enumerate([(h, h), (-h, h), (-h, -h), (h, -h)]):
             world = centre + quat_rotate(gate_q, torch.tensor([0.0, y, z]).expand(64, 3))
             torch.testing.assert_close(got[:, slot, k], quat_rotate_inv(env.sim.quat, world - env.sim.pos), atol=2e-5, rtol=0)
+
+
+def test_timeout_charge():
+    rews = []
+    for r_timeout in (0.0, 7.0):
+        env = make(4, max_steps=5, r_timeout=r_timeout, push_prob=0.0)
+        for _ in range(5):
+            _, _, r, done, timeout, _ = env.step(hover_action(env))
+        assert timeout.all() and done.all()
+        rews.append(r)
+    torch.testing.assert_close(rews[0] - rews[1], torch.full((4,), 7.0))

@@ -25,13 +25,16 @@ class QuadSim:
 ```
 
 ## dronerl/course.py
-Gate frame: origin at opening centre, +x = required pass direction, yaw about world z only.
+Gate frame: origin at opening centre, +x = required pass direction: yaw about world z, then tilt (pitch) about the gate's own
+horizontal y axis, so tilt +pi/2 is a horizontal gate flown upwards and -pi/2 one flown downwards. `course.to_gate` and
+`course.gate_axes` are the only definition; checks, observations (corners, virtual targets), renderer, map and courses use them.
+With tilt 0 every result is bit for bit that of the yaw-only frame (tests/test_tilt.py against tests/data/tilt0_golden.json).
 ```
 @dataclass CourseState:      # tensors
     gate_pos(N,2,3) gate_yaw(N,2)
     cyl_xy(N,C,2) cyl_r(N,C) cyl_h(N,C) cyl_on(N,C) bool         # vertical cylinders standing on the ground
     box_pos(N,B,3) centre, box_half(N,B,3), box_yaw(N,B), box_on(N,B) bool
-    start_pos(N,3) start_yaw(N)
+    start_pos(N,3) start_yaw(N) gate_tilt(N,2) (optional when constructing, zeros)
 @dataclass CourseCfg: gate_half=0.76 (inner half-opening), gate_border=0.20 (frame width), gate_depth=0.10 (full),
     drone_radius=0.17, bounds_lo=(-4,-8,0), bounds_hi=(46,8,6), num_cyl=4, num_box=2, ...
 class Course:

@@ -30,6 +30,11 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python scripts/replay.py checkpoints/teacher.pt --course media/courses/oval.json --out media/oval
 ```
 A course is a small JSON file (format in `dronerl/courses.py`) plus a top view; illegal courses are refused with the reason.
+Gates can be tilted: `chimney`, `dive`, `stairwell` and `loop` have horizontal gates flown upwards or downwards (white triangles
+on the map point up the map for upwards, down for downwards). They stand 2.8 to 5 m high so there is room to pull up under them
+and to stop below the 8 m ceiling; the first gate and the finish are always upright. Random long courses get them with
+`TrackCfg(tilt_share=0.3)` (`--track tilt_share=0.3`, or the curriculum `train.py --tilt 0.3`). `scripts/tilt_feasibility.py`
+flies them with a scripted pilot (`dronerl/pilot.py`) to show that they are flyable within the thrust limits.
 Their gates run through the rainbow with circles, triangles and squares on a sign above the frame, and the finish is chequered
 (`--marks` does the same on random long courses). The sign is paint only, nothing collides with it. State policies such as the teacher never see the marks;
 only a camera student could learn from them, and none has been trained on them yet (`distill.py --long --marks`).

@@ -32,6 +32,8 @@ class EnvCfg:
     r_crash: float = 20.0          # also used for a miss; exceeds every running cost of a full-length noisy episode
     crash_ramp: float = 0.3        # curriculum difficulty at which r_crash reaches full size (a quarter of it at 0);
                                    # a full penalty from the start taught the policy to hover in front of gate 1
+    r_timeout: float = 0.0         # charged when the time limit ends an episode. 0 = as before; hovering in front of a hard gate
+                                   # costs less than crashing into it without this
     k_smooth: float = 0.015        # * |a_t - a_{t-1}|^2
     k_rate: float = 0.0002         # * |omega|^2
     k_view: float = 0.01           # penalty when the target leaves the camera axis (needed by the vision student)
@@ -230,6 +232,8 @@ class RaceEnv:
                - c.r_time - c.r_crash * self.crash_scale * fail.float()
                - c.k_smooth * self.crash_scale * (a - self.hist[:, 0]).square().sum(1)
                - c.k_rate * s.omega.square().sum(1) - c.k_view * off_axis)
+        if c.r_timeout:
+            rew = rew - c.r_timeout * timeout.float()
         rew = torch.where(torch.isfinite(rew), rew, torch.full_like(rew, -c.r_crash))   # a diverged state counts as a crash
         self.hist = torch.cat([a[:, None], self.hist[:, :-1]], 1)
         self.ret = self.ret + rew

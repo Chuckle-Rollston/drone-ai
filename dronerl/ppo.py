@@ -1,0 +1,155 @@
+"""Compact PPO with an asymmetric critic, adaptive learning rate and on-device rollouts."""
+from dataclasses import dataclass
+
+import torch
+import torch.nn as nn
+
+
+class RunningNorm(nn.Module):
+    def __init__(self, dim):
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(dim))
+        self.register_buffer("var", torch.ones(dim))
+        self.register_buffer("count", torch.tensor(1e-4))
+
+    @torch.no_grad()
+    def update(self, x):
+        x = x.reshape(-1, x.shape[-1])
+        m, v, n = x.mean(0), x.var(0, unbiased=False), x.shape[0]
+        tot = self.count + n
+        d = m - self.mean
+        self.var.copy_((self.var * self.count + v * n + d.square() * self.count * n / tot) / tot)
+        self.mean.add_(d * n / tot)
+        self.count.copy_(tot.clamp(max=5e7))   # keeps adapting as the curriculum shifts the distribution
+
+    def forward(self, x):
+        return ((x - self.mean) / (self.var + 1e-4).sqrt()).clamp(-8, 8)
+
+
+def mlp(i, hidden, o):
+    layers = []
+    for h in hidden:
+        layers += [nn.Linear(i, h), nn.ELU()]
+        i = h
+    return nn.Sequential(*layers, nn.Linear(i, o))
+
+
+class ActorCritic(nn.Module):
+    def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.5, thrust_bias=0.0):
+        super().__init__()
+        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden))
+        self.obs_norm, self.priv_norm = RunningNorm(obs_dim), RunningNorm(priv_dim)
+        self.actor, self.critic = mlp(obs_dim, hidden, act_dim), mlp(priv_dim, hidden, 1)
+        self.log_std = nn.Parameter(torch.full((act_dim,), float(torch.tensor(init_std).log())))
+        with torch.no_grad():
+            self.actor[-1].weight.mul_(0.01)
+            self.actor[-1].bias.zero_()
+            self.actor[-1].bias[0] = thrust_bias
+
+    def act_mean(self, obs):
+        return self.actor(self.obs_norm(obs))
+
+    def value(self, priv):
+        return self.critic(self.priv_norm(priv)).squeeze(-1)
+
+
+def log_prob(a, mu, log_std):
+    return (-0.5 * ((a - mu) / log_std.exp()).square() - log_std - 0.9189385).sum(-1)
+
+
+@dataclass
+class PPOCfg:
+    horizon: int = 48
+    epochs: int = 4
+    minibatches: int = 8
+    gamma: float = 0.995
+    lam: float = 0.95
+    clip: float = 0.2
+    lr: float = 3e-4
+    lr_min: float = 1e-5
+    lr_max: float = 1e-3
+    target_kl: float = 0.01
+    ent_coef: float = 0.003
+    vf_coef: float = 1.0
+    bound_coef: float = 0.01
+    max_grad: float = 1.0
+    rew_scale: float = 0.1
+    min_log_std: float = -2.5
+
+
+class PPO:
+    def __init__(self, env, net, cfg):
+        self.env, self.net, self.cfg, self.lr = env, net, cfg, cfg.lr
+        self.opt = torch.optim.Adam(net.parameters(), lr=cfg.lr, eps=1e-5)
+        self.obs, self.priv = env.observe()
+
+    @torch.no_grad()
+    def collect(self):
+        env, net, c = self.env, self.net, self.cfg
+        B = {k: [] for k in ("obs", "priv", "act", "logp", "mu", "val", "rew", "done")}
+        obs, priv = self.obs, self.priv
+        for _ in range(c.horizon):
+            mu = net.act_mean(obs)
+            act = mu + net.log_std.exp() * torch.randn_like(mu)
+            val = net.value(priv)
+            nobs, npriv, rew, done, timeout, _ = env.step(act)
+            rew = rew * c.rew_scale + c.gamma * val * timeout.float()   # bootstrap truncated episodes
+            for k, v in zip(B, (obs, priv, act, log_prob(act, mu, net.log_std), mu, val, rew, done.float())):
+                B[k].append(v)
+            obs, priv = nobs, npriv
+        self.obs, self.priv = obs, priv
+        last = net.value(priv)
+        adv, gae = [], torch.zeros_like(last)
+        for t in reversed(range(c.horizon)):
+            nt = 1 - B["done"][t]
+            nv = last if t == c.horizon - 1 else B["val"][t + 1]
+            gae = B["rew"][t] + c.gamma * nv * nt - B["val"][t] + c.gamma * c.lam * nt * gae
+            adv.append(gae)
+        D = {k: torch.stack(v).flatten(0, 1) for k, v in B.items()}
+        D["adv"] = torch.stack(adv[::-1]).flatten()
+        D["ret"] = D["adv"] + D["val"]
+        return D
+
+    def update(self, D):
+        c, net = self.cfg, self.net
+        adv = (D["adv"] - D["adv"].mean()) / (D["adv"].std() + 1e-8)
+        N = adv.shape[0]
+        mb = N // c.minibatches
+        old_std = net.log_std.detach().clone()
+        agg = torch.zeros(4, device=adv.device)
+        for _ in range(c.epochs):
+            perm = torch.randperm(N, device=adv.device)
+            kls = torch.zeros((), device=adv.device)
+            for i in range(c.minibatches):
+                j = perm[i * mb:(i + 1) * mb]
+                mu = net.act_mean(D["obs"][j])
+                ls = net.log_std
+                ratio = (log_prob(D["act"][j], mu, ls) - D["logp"][j]).exp()
+                a = adv[j]
+                pl = -torch.min(ratio * a, ratio.clamp(1 - c.clip, 1 + c.clip) * a).mean()
+                v, ov, rt = net.value(D["priv"][j]), D["val"][j], D["ret"][j]
+                vc = ov + (v - ov).clamp(-c.clip, c.clip)
+                vl = 0.5 * torch.max((v - rt).square(), (vc - rt).square()).mean()
+                ent = ls.sum()
+                bound = (mu.abs() - 1.0).clamp(min=0).square().sum(-1).mean()
+                loss = pl + c.vf_coef * vl - c.ent_coef * ent + c.bound_coef * bound
+                self.opt.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(net.parameters(), c.max_grad)
+                self.opt.step()
+                with torch.no_grad():
+                    net.log_std.clamp_(min=c.min_log_std, max=0.0)
+                    kl = (ls - old_std + ((2 * old_std).exp() + (D["mu"][j] - mu).square()) / (2 * (2 * ls).exp()) - 0.5).sum(-1).mean()
+                    kls += kl / c.minibatches
+                    agg += torch.stack([pl, vl, kl, bound]) / (c.epochs * c.minibatches)
+            k = kls.item()
+            if k > 2 * c.target_kl:
+                self.lr = max(self.lr / 1.5, c.lr_min)
+            elif k < 0.5 * c.target_kl:
+                self.lr = min(self.lr * 1.5, c.lr_max)
+            for g in self.opt.param_groups:
+                g["lr"] = self.lr
+        net.obs_norm.update(D["obs"])
+        net.priv_norm.update(D["priv"])
+        p, v, k, b = agg.tolist()
+        return dict(pi_loss=p, v_loss=v, kl=k, bound=b, lr=self.lr, std=net.log_std.exp().mean().item())

@@ -1,0 +1,91 @@
+"""Stage 1: PPO on privileged state.  python scripts/train.py --name stage1"""
+import argparse, json, os, sys, time
+
+import psutil
+import torch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from dronerl.env import EnvCfg, RaceEnv
+from dronerl.evaluate import evaluate
+from dronerl.ppo import PPO, ActorCritic, PPOCfg
+
+p = argparse.ArgumentParser()
+p.add_argument("--name", required=True)
+p.add_argument("--envs", type=int, default=8192)
+p.add_argument("--iters", type=int, default=3000)
+p.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
+p.add_argument("--resume", default=None)
+p.add_argument("--start-difficulty", type=float, default=0.0)
+p.add_argument("--up", type=float, default=0.85, help="success rate needed to raise the difficulty")
+p.add_argument("--eval-every", type=int, default=100)
+p.add_argument("--max-rss-gb", type=float, default=44)
+p.add_argument("--seed", type=int, default=0)
+p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
+a = p.parse_args()
+
+torch.manual_seed(a.seed)
+ecfg, pcfg = EnvCfg(), PPOCfg()
+for kv in a.set:
+    k, v = kv.split("=")
+    c = next((c for c in (ecfg, pcfg) if hasattr(c, k)), None)
+    assert c is not None, f"unknown field {k}"
+    setattr(c, k, type(getattr(c, k))(float(v)))
+out = os.path.join("runs", a.name)
+os.makedirs(out, exist_ok=True)
+env = RaceEnv(a.envs, a.device, ecfg, seed=a.seed)
+env.max_difficulty = a.start_difficulty
+net = ActorCritic(env.obs_dim, env.priv_dim, thrust_bias=env.sim.hover_action().mean().item()).to(a.device)
+best, it0 = -1e9, 0
+ppo = PPO(env, net, pcfg)
+if a.resume:
+    ck = torch.load(a.resume, map_location=a.device, weights_only=False)
+    net.load_state_dict(ck["net"])
+    if "opt" in ck:
+        ppo.opt.load_state_dict(ck["opt"])
+        ppo.lr = ck["lr"]
+    env.max_difficulty = max(a.start_difficulty, ck.get("difficulty", 0.0))
+env.reset_mask(torch.ones(a.envs, dtype=torch.bool, device=env.device))
+ppo.obs, ppo.priv = env.observe()
+
+
+def save(path, **kw):
+    torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty,
+                    env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), **kw), path + ".tmp")
+    os.replace(path + ".tmp", path)
+
+
+log = open(os.path.join(out, "metrics.jsonl"), "a")
+ema, t0 = None, time.time()
+for it in range(1, a.iters + 1):
+    t = time.time()
+    D = ppo.collect()
+    m = ppo.update(D)
+    s = env.pop_stats()
+    if s["episodes"] > 200:
+        ema = s["success"] if ema is None else 0.9 * ema + 0.1 * s["success"]
+        if ema > a.up and env.max_difficulty < 1:
+            env.max_difficulty = min(1.0, env.max_difficulty + 0.02)
+            ema -= 0.02    # brief pause so the new level is actually measured
+    rss = psutil.Process().memory_info().rss / 1e9
+    gpu = torch.mps.driver_allocated_memory() / 1e9 if a.device == "mps" else 0.0
+    row = dict(it=it, t=round(time.time() - t0), difficulty=round(env.max_difficulty, 3), sps=round(a.envs * pcfg.horizon / (time.time() - t)),
+               rss=round(rss, 1), gpu=round(gpu, 1), **{k: round(v, 5) for k, v in {**s, **m}.items()})
+    log.write(json.dumps(row) + "\n")
+    log.flush()
+    if it % 10 == 0:
+        print(f"it {it} t {row['t']}s D {row['difficulty']:.2f} succ {s['success']:.3f} g1 {s['gate1']:.3f} crash {s['crash']:.3f} miss {s['miss']:.3f} "
+              f"to {s['timeout']:.3f} lap {s['lap']:.2f} vmax {s['top_speed']:.1f} ret {s['ret']:.1f} std {m['std']:.2f} lr {m['lr']:.1e} kl {m['kl']:.3f} "
+              f"vl {m['v_loss']:.3f} sps {row['sps']} rss {rss:.1f} gpu {gpu:.1f}", flush=True)
+    if not all(x == x for x in m.values()):
+        sys.exit("NaN in update; last checkpoint kept")
+    if rss + gpu > a.max_rss_gb:
+        save(os.path.join(out, "last.pt"), it=it)
+        sys.exit("memory limit reached")
+    if it % a.eval_every == 0 or it == a.iters:
+        save(os.path.join(out, "last.pt"), it=it)
+        e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, env_cfg=ecfg)
+        score = e["success_rate"] - 0.05 * (e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
+        print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
+        if score > best:
+            best = score
+            save(os.path.join(out, "best.pt"), it=it, eval=e)

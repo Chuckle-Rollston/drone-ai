@@ -75,12 +75,12 @@ class PPOCfg:
     lr_min: float = 1e-5
     lr_max: float = 1e-3
     target_kl: float = 0.01
-    ent_coef: float = 0.0005
+    ent_coef: float = 0.002
     vf_coef: float = 1.0
     bound_coef: float = 0.01
     max_grad: float = 1.0
     rew_scale: float = 0.1
-    min_log_std: float = -2.5
+    min_log_std: float = -1.9
     max_log_std: float = -0.9      # std 0.4; clipping hides larger noise from the reward, so entropy would run away
 
 

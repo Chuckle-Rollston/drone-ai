@@ -16,8 +16,9 @@ p.add_argument("--iters", type=int, default=3000)
 p.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
 p.add_argument("--resume", default=None)
 p.add_argument("--start-difficulty", type=float, default=0.0)
-p.add_argument("--up", type=float, default=0.82, help="success rate needed to raise the difficulty")
+p.add_argument("--up", type=float, default=0.70, help="success rate needed to raise the difficulty")
 p.add_argument("--eval-every", type=int, default=100)
+p.add_argument("--lr-decay-from", type=int, default=0, help="iteration from which lr_max decays linearly to lr_min")
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
@@ -59,17 +60,20 @@ def save(path, **kw):
 
 
 log = open(os.path.join(out, "metrics.jsonl"), "a")
-ema, t0 = None, time.time()
+ema, t0, LR_MAX = None, time.time(), pcfg.lr_max
 for it in range(1, a.iters + 1):
     t = time.time()
+    if a.lr_decay_from and it > a.lr_decay_from:
+        pcfg.lr_max = max(pcfg.lr_min, LR_MAX * (a.iters - it) / (a.iters - a.lr_decay_from))
+        ppo.lr = min(ppo.lr, pcfg.lr_max)
     D = ppo.collect()
     m = ppo.update(D)
     s = env.pop_stats()
-    if s["episodes"] > 200:
+    if s["hard_episodes"] > 200:    # just after a step up, nothing has finished at the new level yet
         ema = s["hard_success"] if ema is None else 0.9 * ema + 0.1 * s["hard_success"]
         if ema > a.up and env.max_difficulty < 1:
             env.set_curriculum(min(1.0, env.max_difficulty + 0.02))
-            ema -= 0.02    # brief pause so the new level is actually measured
+            ema = None    # measure the new level afresh
     rss = psutil.Process().memory_info().rss / 1e9
     gpu = torch.mps.driver_allocated_memory() / 1e9 if a.device == "mps" else 0.0
     row = dict(it=it, t=round(time.time() - t0), difficulty=round(env.max_difficulty, 3), sps=round(a.envs * pcfg.horizon / (time.time() - t)),

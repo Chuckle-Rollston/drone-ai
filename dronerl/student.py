@@ -73,7 +73,7 @@ class Sensors:
         p, q = fpv_camera_pose(s.pos, s.quat, tilt, offset=(0.05, 0.0, 0.03))
         if not self.window:
             return self.r.render(self.env.course.state, p, q)[0]
-        st, ci, bi = self._window()
+        st, ci, bi, gi = self._window()
         full = self.r.appearance
         app = dict(full)                                  # each obstacle keeps the colour it has in the full picture
         for key, idx in (("cyl", ci), ("box", bi)):
@@ -81,7 +81,7 @@ class Sensors:
             app[key] = c.gather(1, (idx % c.shape[1])[..., None].expand(-1, -1, 3))
         self.r.appearance = app
         try:
-            return self.r.render(st, p, q)[0]
+            return self.r.render(st, p, q, gate_num=(gi + 1).float())[0]       # numbered gates keep their own numbers
         finally:
             self.r.appearance = full
 
@@ -102,7 +102,7 @@ class Sensors:
                         cyl_on=_gather(full.cyl_on, ci), box_pos=_gather(full.box_pos, bi), box_half=_gather(full.box_half, bi),
                         box_yaw=_gather(full.box_yaw, bi), box_on=_gather(full.box_on, bi), start_pos=full.start_pos,
                         start_yaw=full.start_yaw, n_gates=full.n_gates)
-        return st, ci, bi
+        return st, ci, bi, gi
 
     def reset_all(self):
         every = torch.ones(self.env.n, dtype=torch.bool, device=self.env.device)
@@ -238,7 +238,8 @@ class MemStudent(nn.Module):
     """Student with memory: CNN on the newest frame, plus cached CNN features of still frames from `ages` seconds ago,
     combined by one attention step (with a learned 'nothing' token) before the GRU. Trained through 1 s windows."""
 
-    def __init__(self, hidden=256, aux=AUX_DIM + EXTRA_DIM, enc="base", feat=256, d=64, ages=MEM_AGES, cam=True):
+    def __init__(self, hidden=256, aux=AUX_DIM + EXTRA_DIM, enc="base", feat=256, d=64, ages=MEM_AGES, cam=True, ctr_dim=0):
+        """ctr_dim > 0: extra GRU inputs (used by CountStudent for the gate counter)."""
         super().__init__()
         self.hp = dict(hidden=hidden, aux=aux, enc=enc, feat=feat, d=d, ages=tuple(ages), cam=cam, arch="mem")
         k, self.ages = len(ages), tuple(ages)
@@ -250,7 +251,7 @@ class MemStudent(nn.Module):
         self.null = nn.Parameter(0.1 * torch.randn(d))
         self.q = nn.Linear(feat + 64 + hidden, d)
         self.kv = nn.Linear(d, 2 * d)
-        self.gru = nn.GRUCell(feat + 64 + d + k, hidden)
+        self.gru = nn.GRUCell(feat + 64 + d + k + ctr_dim, hidden)
         self.head = nn.Sequential(nn.Linear(hidden + 64, 256), nn.ELU(), nn.Linear(256, 4))
         self.aux = nn.Sequential(nn.Linear(hidden, 128), nn.ELU(), nn.Linear(128, aux))
         self.register_buffer("age_ref", torch.tensor(ages, dtype=torch.float32))
@@ -277,13 +278,14 @@ class MemStudent(nn.Module):
         key, val = self.tokens(mem, valid, age)
         return self.attend(self.q(torch.cat([feat, v, h], 1)), key, val, valid)
 
-    def core(self, feat, vec, h, mem, valid, age):
+    def core(self, feat, vec, h, mem, valid, age, ctr=None):
         v = self.vec(vec)
         m = self.recall(feat, v, h, mem, valid, age)
-        h = self.gru(torch.cat([feat, v, m, valid.float()], 1), h)
+        x = [feat, v, m, valid.float()] + ([] if ctr is None else [ctr])
+        h = self.gru(torch.cat(x, 1), h)
         return self.head(torch.cat([h, v], 1)), h
 
-    def unroll(self, feat, vec, h, mem, valid, age, reset):
+    def unroll(self, feat, vec, h, mem, valid, age, reset, ctr=None):
         """Training: core() over a window, with everything that does not depend on h computed for all steps at once.
         feat (T,B,feat), vec (T,B,.), mem (T,B,K,feat), valid/age (T,B,K), reset (T,B) bool. -> actions (T,B,4), h (T,B,H)."""
         v = self.vec(vec)
@@ -297,7 +299,7 @@ class MemStudent(nn.Module):
         for t in range(feat.shape[0]):
             h = h * (~reset[t])[:, None]
             m = self.attend(q0[t] + F.linear(h, Wh), key[t], val[t], valid[t])
-            h = self.gru(torch.cat([fv[t], m, flag[t]], 1), h)
+            h = self.gru(torch.cat([fv[t], m, flag[t]] + ([] if ctr is None else [ctr[t]]), 1), h)
             hs.append(h)
         hs = torch.stack(hs)
         return self.head(torch.cat([hs, v], -1)), hs
@@ -319,6 +321,81 @@ class MemStudent(nn.Module):
         self.aux[0].load_state_dict(old.aux[0].state_dict())
         n = old.aux[2].out_features
         self.aux[2].weight[:n], self.aux[2].bias[:n] = old.aux[2].weight, old.aux[2].bias
+
+
+K_MAX = 24                 # counter values 0..K_MAX (gates passed); longer courses saturate at K_MAX
+KEMB = 16
+CTR_DIM = KEMB + 2         # embedding of k, "k is the last gate", "all gates passed"
+PASS_WINDOW = 10           # steps: the pass detector is trained to fire within 0.1 s after the simulator's pass event
+REFRACTORY = 25            # steps: after a count, the detector cannot count again for 0.25 s
+
+
+class CountStudent(MemStudent):
+    """MemStudent plus an explicit gate counter k (how many gates have been passed, so the target is gate k+1), given to the GRU
+    as a rule, not learned: an embedding of k and flags for "last gate" and "finished". Two supervised heads:
+    - pass: probability that a gate was passed within the last PASS_WINDOW steps (BCE on the simulator's pass events);
+      at run time GateCounter adds one when it fires, with a refractory period.
+    - read: which gate the drone is heading for (k_true, classes 0..K_MAX), from the image (numbers and colours) and memory;
+      GateCounter can use it to correct a counter that is off by one."""
+
+    def __init__(self, **kw):
+        kw.pop("ctr_dim", None)
+        super().__init__(ctr_dim=CTR_DIM, **kw)
+        self.hp["arch"] = "count"
+        hidden, feat = self.hp["hidden"], self.hp["feat"]
+        self.kemb = nn.Embedding(K_MAX + 1, KEMB)
+        self.pass_head = nn.Sequential(nn.Linear(hidden + 64, 64), nn.ELU(), nn.Linear(64, 1))
+        self.read_head = nn.Sequential(nn.Linear(hidden + feat, 128), nn.ELU(), nn.Linear(128, K_MAX + 1))
+
+    def ctr(self, k, goal):
+        """Counter input (..., CTR_DIM) from k (gates counted) and goal (gates on the course)."""
+        return torch.cat([self.kemb(k.clamp(0, K_MAX)), (k == goal - 1).float()[..., None], (k >= goal).float()[..., None]], -1)
+
+    def heads(self, h, vec, feat):
+        """-> pass logit (...), read logits (..., K_MAX+1)."""
+        return self.pass_head(torch.cat([h, self.vec(vec)], -1))[..., 0], self.read_head(torch.cat([h, feat], -1))
+
+    @torch.no_grad()
+    def graft_mem(self, old):
+        """Start from a trained MemStudent: copy everything, zero weights on the counter inputs."""
+        sd = {k: v for k, v in old.state_dict().items() if k != "gru.weight_ih"}
+        missing = self.load_state_dict(sd, strict=False).missing_keys
+        assert all(k.split(".")[0] in ("kemb", "pass_head", "read_head", "gru") for k in missing), missing
+        self.gru.weight_ih.zero_()
+        self.gru.weight_ih[:, :old.gru.weight_ih.shape[1]] = old.gru.weight_ih
+
+
+class GateCounter:
+    """The gate counter as it runs on the drone: k += 1 when the pass detector fires (probability > thr) and the refractory
+    period is over. With correct=True, a counter that is off by one is set to the gate the read head names, once the head
+    has named the same neighbour of k with probability > read_thr for `streak` steps in a row. Batched, no GPU syncs."""
+
+    def __init__(self, n, device, thr=0.5, read_thr=0.9, streak=10, correct=True):
+        self.thr, self.read_thr, self.streak_len, self.correct = thr, read_thr, streak, correct
+        z = torch.zeros(n, dtype=torch.long, device=device)
+        self.k, self.cool, self.streak, self.cand = z, z.clone(), z.clone(), z.clone()
+        self.fired = torch.zeros(n, dtype=torch.bool, device=device)
+        self.fixed = torch.zeros(n, dtype=torch.bool, device=device)
+
+    def reset(self, mask):
+        z = torch.zeros_like(self.k)
+        self.k, self.cool, self.streak = (torch.where(mask, z, x) for x in (self.k, self.cool, self.streak))
+
+    def update(self, pass_logit, read_logits, goal):
+        fire = (torch.sigmoid(pass_logit) > self.thr) & (self.cool == 0) & (self.k < goal)
+        k = self.k + fire.long()
+        cool = torch.where(fire, torch.full_like(self.cool, REFRACTORY), (self.cool - 1).clamp(min=0))
+        self.fixed = torch.zeros_like(fire)
+        if self.correct:
+            p, c = torch.softmax(read_logits, -1).max(-1)
+            cand = (p > self.read_thr) & ((c - k).abs() == 1) & (c <= goal)
+            self.streak = torch.where(cand & (c == self.cand), self.streak + 1, cand.long())
+            self.cand = c
+            self.fixed = self.streak >= self.streak_len
+            k = torch.where(self.fixed, c, k)
+            cool = torch.where(self.fixed, torch.full_like(cool, REFRACTORY), cool)
+            self.streak = torch.where(self.fixed, torch.zeros_like(self.streak), self.streak)
+        self.k, self.cool, self.fired = k, cool, fire
 
 
 class StudentPolicy:
@@ -380,9 +457,51 @@ class MemStudentPolicy:
         return a
 
 
+class CountStudentPolicy(MemStudentPolicy):
+    """CountStudent with its own gate counter. counter: 'own' (detector + optional correction) or 'true' (the simulator's count,
+    an upper bound). inject=p: in a share p of flights the counter is pushed one gate wrong (ahead or behind, at random) at a
+    random moment between 0.5 and 4 s, to measure recovery. counter_kw go to GateCounter (thr, read_thr, streak, correct)."""
+
+    def __init__(self, net, counter="own", inject=0.0, counter_kw=None, inject_seed=5, **kw):
+        super().__init__(net, **kw)
+        self.counter, self.inject, self.counter_kw, self.inject_seed = counter, inject, counter_kw or {}, inject_seed
+
+    def reset(self, env):
+        super().reset(env)
+        n, d = env.n, env.device
+        self.gc = GateCounter(n, d, **self.counter_kw)
+        g = torch.Generator(device=d).manual_seed(self.inject_seed)
+        self.inj = torch.rand(n, device=d, generator=g) < self.inject
+        self.inj_at = 50 + (torch.rand(n, device=d, generator=g) * 350).long()
+        self.inj_sign = torch.where(torch.rand(n, device=d, generator=g) < 0.5, -1, 1)
+
+    @torch.no_grad()
+    def __call__(self, env, obs):
+        if not self.first and self.s.tick(torch.zeros(env.n, dtype=torch.bool, device=env.device)):
+            self.feat = self.net.encode(self.s.img)
+            self._store()
+        self.first = False
+        if self.inject > 0:
+            hit = self.inj & (env.steps == self.inj_at)
+            self.gc.k = torch.where(hit, (self.gc.k + self.inj_sign).clamp(min=0), self.gc.k)
+            self.gc.k = torch.minimum(self.gc.k, env.goal)
+        k = env.next_gate if self.counter == "true" else self.gc.k
+        self.k_used = k
+        vec = self.inputs()
+        a, self.h = self.net.core(self.feat, vec, self.h, *self.memory(), ctr=self.net.ctr(k, env.goal))
+        pl, rl = self.net.heads(self.h, vec, self.feat)
+        self.gc.update(pl, rl, env.goal)
+        return a
+
+
 def student_policy(path, device, **kw):
     """kw (MemStudent only): fov, tilt, cam_noise, blank, window -- see MemStudentPolicy."""
     ck = torch.load(path, map_location=device, weights_only=False)
+    if ck["hp"].get("arch") == "count":
+        hp = {k: v for k, v in ck["hp"].items() if k != "arch"}
+        net = CountStudent(**hp).to(device)
+        net.load_state_dict(ck["net"])
+        return CountStudentPolicy(net.eval(), **kw)
     if ck["hp"].get("arch") == "mem":
         hp = {k: v for k, v in ck["hp"].items() if k != "arch"}
         net = MemStudent(**hp).to(device)

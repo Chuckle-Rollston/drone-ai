@@ -308,3 +308,96 @@ def test_unroll_equals_step_by_step_core():
         h = h * (~reset[t])[:, None]
         a, h = net.core(feat[t], vec[t], h, mem[t], valid[t], age[t])
         assert torch.allclose(a, mu[t], atol=1e-5) and torch.allclose(h, hs[t], atol=1e-5)
+
+
+def test_window_keeps_gate_numbers():
+    """With numbered gates, the windowed frame shows each gate's own number and colour, as the full frame does."""
+    env = RaceEnv(3, "cpu", course_cfg=TrackCfg(fixed_gates=8, numbers=True), seed=6)
+    env.fixed_difficulty = 0.0
+    env.reset_mask(torch.ones(3, dtype=torch.bool))
+    env.next_gate = torch.tensor([2, 4, 6])
+    st = env.course.state
+    i = torch.arange(3)
+    gp, gy = st.gate_pos[i, env.next_gate], st.gate_yaw[i, env.next_gate]
+    env.sim.pos = gp - 4 * torch.stack([gy.cos(), gy.sin(), torch.zeros(3)], 1) + torch.tensor([0, 0, 1.5])
+    from dronerl.mathutils import quat_from_euler
+    env.sim.quat = quat_from_euler(torch.zeros(3), torch.full((3,), 0.6), gy)
+    win, full = Sensors(env, seed=3, supersample=1, window=True), Sensors(env, seed=3, supersample=1)
+    assert (win._shoot() != full._shoot()).any(-1).float().mean() < 0.02     # only far objects may differ
+
+
+# ---------------------------------------------------------------- gate counter
+
+def run_counter(pass_seq, read_seq=None, goal=5, **kw):
+    from dronerl.student import K_MAX, GateCounter
+    gc = GateCounter(1, "cpu", **kw)
+    ks = []
+    for t, p in enumerate(pass_seq):
+        read = torch.full((1, K_MAX + 1), -10.0)
+        read[0, gc.k[0] if read_seq is None else read_seq[t]] = 10.0
+        gc.update(torch.tensor([10.0 if p else -10.0]), read, torch.tensor([goal]))
+        ks.append(int(gc.k[0]))
+    return ks
+
+
+def test_counter_counts_each_pulse_once():
+    from dronerl.student import REFRACTORY
+    pulse = [1] * 10 + [0] * 40
+    ks = run_counter(pulse * 3)
+    assert ks[9] == 1 and ks[49] == 1 and ks[-1] == 3          # one count per 10-step pulse
+    assert ks == sorted(ks)
+    # a second pulse inside the refractory period is ignored, one after it counts
+    ks = run_counter([1] + [0] * (REFRACTORY - 2) + [1])
+    assert ks[-1] == 1
+    ks = run_counter([1] + [0] * REFRACTORY + [1])
+    assert ks[-1] == 2
+
+
+def test_counter_stops_at_goal_and_resets():
+    from dronerl.student import GateCounter, K_MAX
+    ks = run_counter(([1] + [0] * 30) * 6, goal=3)
+    assert max(ks) == 3
+    gc = GateCounter(2, "cpu")
+    gc.k = torch.tensor([2, 3])
+    gc.reset(torch.tensor([True, False]))
+    assert gc.k.tolist() == [0, 3]
+
+
+def test_counter_correction_rule():
+    n = 30
+    # read head sure the target is gate 2 (k should be 2) while k = 1 after one count: corrected after 10 steps
+    ks = run_counter([1] + [0] * n, read_seq=[0] + [2] * n, streak=10)
+    assert ks[1:10] == [1] * 9 and ks[10] == 2 and ks[-1] == 2
+    # two gates away: never trusted
+    ks = run_counter([1] + [0] * n, read_seq=[0] + [3] * n)
+    assert ks[-1] == 1
+    # not sustained (alternating): no correction
+    ks = run_counter([1] + [0] * n, read_seq=[0] + [2, 1] * (n // 2))
+    assert ks[-1] == 1
+    ks = run_counter([1] + [0] * n, read_seq=[0] + [2] * n, correct=False)
+    assert ks[-1] == 1
+
+
+def test_count_student_graft_and_unroll():
+    from dronerl.student import CountStudent, CTR_DIM
+    torch.manual_seed(5)
+    mem, cnt = MemStudent(), CountStudent()
+    cnt.graft_mem(mem)
+    feat, vec, h, m, valid, age = random_inputs()
+    k, goal = torch.tensor([0, 1, 2, 5, 9]), torch.tensor([3, 3, 3, 6, 9])
+    a0, h0 = mem.core(feat, vec, h, m, valid, age)
+    a1, h1 = cnt.core(feat, vec, h, m, valid, age, ctr=cnt.ctr(k, goal))
+    assert torch.allclose(a0, a1, atol=1e-6) and torch.allclose(h0, h1, atol=1e-6)
+    assert cnt.ctr(k, goal).shape == (5, CTR_DIM)
+    assert cnt.ctr(k, goal)[:, -2:].tolist() == [[0, 0], [0, 0], [1, 0], [1, 0], [0, 1]]
+    T, B, K = 6, 2, len(MEM_AGES)
+    args = (torch.randn(T, B, 256), torch.randn(T, B, 12), torch.randn(B, 256), torch.randn(T, B, K, 256),
+            torch.rand(T, B, K) < 0.5, torch.rand(T, B, K) * 10, torch.rand(T, B) < 0.2)
+    kk = torch.randint(0, 4, (T, B))
+    ctr = cnt.ctr(kk, torch.full((T, B), 3))
+    mu, hs = cnt.unroll(*args, ctr=ctr)
+    hh = args[2]
+    for t in range(T):
+        hh = hh * (~args[6][t])[:, None]
+        a, hh = cnt.core(args[0][t], args[1][t], hh, args[3][t], args[4][t], args[5][t], ctr=ctr[t])
+        assert torch.allclose(a, mu[t], atol=1e-5)

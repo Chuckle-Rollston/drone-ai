@@ -324,3 +324,35 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_seven_segment_digits():
+    """Every digit lights exactly the bars of the usual seven-segment table (a top, b top right, c bottom right, d bottom,
+    e bottom left, f top left, g middle)."""
+    from dronerl.render import DIGIT_H, DIGIT_W, DIGIT_T, _seven_segment
+    table = ["abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg"]
+    H, W, T = DIGIT_H / 2, DIGIT_W / 2, DIGIT_T / 2
+    at = dict(a=(0, H - T), b=(W - T, H / 2), c=(W - T, -H / 2), d=(0, -H + T), e=(-W + T, -H / 2), f=(-W + T, H / 2), g=(0, 0))
+    u = torch.tensor([p[0] for p in at.values()])
+    w = torch.tensor([p[1] for p in at.values()])
+    for dgt, lit in enumerate(table):
+        got = _seven_segment(torch.full((7,), float(dgt)), u, w)
+        assert "".join(k for k, on in zip(at, got.tolist()) if on) == lit, dgt
+    assert not _seven_segment(torch.tensor([8.0]), torch.tensor([0.0]), torch.tensor([H / 2])).any()      # holes stay dark
+
+
+def test_numbered_sign_head_on():
+    """Head-on at 3 m: the middle bar of '8' is ink and that of '1' is board colour; the frame takes colour (number-1) % 7."""
+    from dronerl.render import RAINBOW, SIGN_HALF
+    cfg = CourseCfg(numbers=True)
+    r = Renderer(cfg, 129, 129, 60, "cpu")
+    c = stack([make_course(gate_pos=((8, 0, 2), (300, 0, -50)))] * 3)
+    pos = torch.tensor([[5.0 + CFG.gate_depth / 2, 0, 2 + CFG.gate_half + CFG.gate_border + SIGN_HALF]] * 3)   # level with the sign centre
+    rgb, _ = r.render(c, pos, euler().expand(3, 4), gate_num=torch.tensor([[8.0, 1], [1.0, 1], [4.0, 1]]))
+    ctr = rgb[:, 64, 64].int()
+    assert (ctr[0] > 200).all()                      # '8' on red: white middle bar
+    assert ctr[1][0] > 150 and ctr[1][1] < 60        # '1' on red: no middle bar, red board
+    f = 64.5 / math.tan(math.radians(30))
+    row = 64 + round((CFG.gate_half + CFG.gate_border + SIGN_HALF - 0.05) / 3 * f)   # just above the opening, on the top bar of the frame
+    green = rgb[2, row, 64].int()                    # gate 4: colour index 3, green
+    assert green[1] > green[0] and green[1] > green[2], green.tolist()

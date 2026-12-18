@@ -14,18 +14,28 @@ import torch
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, root)
+from dronerl.course import CourseCfg
 from dronerl.env import RaceEnv
 from dronerl.evaluate import evaluate
 from dronerl.physics import params_from
 from dronerl.policies import load_teacher
-from dronerl.student import (AUX_DIM, EXTRA_DIM, FRAME_EVERY, MARK_DIM, MEM_SLOTS, MemStudent, MemStudentPolicy, Sensors, Student,
-                             StudentPolicy, aux_targets, extra_targets, mark_targets)
+from dronerl.student import (AUX_DIM, EXTRA_DIM, FRAME_EVERY, K_MAX, MARK_DIM, MEM_SLOTS, PASS_WINDOW, CountStudent, CountStudentPolicy,
+                             GateCounter, MemStudent, MemStudentPolicy, Sensors, Student, StudentPolicy, aux_targets, extra_targets,
+                             mark_targets)
 from dronerl.track import TrackCfg
 
 p = argparse.ArgumentParser()
 p.add_argument("--name", required=True)
 p.add_argument("--teacher", required=True, help="teacher for the two-gate course (and for long courses without --long-teacher)")
-p.add_argument("--arch", choices=("old", "mem"), default="mem")
+p.add_argument("--arch", choices=("old", "mem", "count"), default="mem", help="count: MemStudent + gate counter, pass detector, read head")
+p.add_argument("--init-mem", default=None, help="--arch count: start from this MemStudent checkpoint (zero weights on the counter)")
+p.add_argument("--numbers", action="store_true", help="numbered, colour-coded gates (CourseCfg.numbers) on both course types")
+p.add_argument("--own-from", type=float, default=0.0, help="--arch count: share of episodes flown on the student's own counter at the start")
+p.add_argument("--own-to", type=float, default=0.8, help="... and after --own-iters (scheduled sampling; the rest use the true count)")
+p.add_argument("--own-iters", type=int, default=300)
+p.add_argument("--inject", type=float, default=0.05, help="--arch count: share of episodes whose counter is pushed one gate wrong")
+p.add_argument("--w-pass", type=float, default=0.5)
+p.add_argument("--w-read", type=float, default=0.2)
 p.add_argument("--enc", default="base", help="--arch mem: CNN (base | slim | dw), see student.encoder")
 p.add_argument("--graft", default=None, help="--arch mem: start from this Student checkpoint (needs --enc base)")
 p.add_argument("--envs", type=int, default=1024)
@@ -54,7 +64,8 @@ p.add_argument("--phys", nargs="*", default=[], help="override QuadParams fields
 a = p.parse_args()
 
 assert a.horizon % FRAME_EVERY == 0
-mem = a.arch == "mem"
+mem = a.arch in ("mem", "count")
+count = a.arch == "count"
 if a.marks and not a.long:
     p.error("--marks needs --long")
 if a.graft and (not mem or a.enc != "base"):
@@ -90,6 +101,7 @@ class Group:
         self.teacher, _ = load_teacher(teacher_path, a.device)
         self.sens = Sensors(env, seed=seed + 1, memory=mem, **(cam if mem else dict(fov=cam["fov"], tilt=cam["tilt"])), **win)
         self.done = torch.zeros(n, dtype=torch.bool, device=dev)
+        self.passed = torch.zeros(n, dtype=torch.bool, device=dev)
 
     def targets(self):
         x = [aux_targets(self.env)]
@@ -107,12 +119,18 @@ class Group:
 n_long = round(a.envs * a.long_share) if a.long else 0
 groups = []
 if n_long < a.envs:
-    groups.append(Group(a.envs - n_long, None, a.teacher, 100))
+    groups.append(Group(a.envs - n_long, CourseCfg(numbers=True) if a.numbers else None, a.teacher, 100))
 if n_long:
-    groups.append(Group(n_long, TrackCfg(max_gates=a.max_gates, marks=a.marks), a.long_teacher or a.teacher, 200))
+    groups.append(Group(n_long, TrackCfg(max_gates=a.max_gates, marks=a.marks, numbers=a.numbers), a.long_teacher or a.teacher, 200))
 cat = lambda xs: xs[0] if len(xs) == 1 else torch.cat(xs)
 aux_dim = AUX_DIM + MARK_DIM * a.marks
-net = (MemStudent(aux=aux_dim + EXTRA_DIM, enc=a.enc) if mem else Student(aux=aux_dim)).to(dev)
+net = (CountStudent(aux=aux_dim + EXTRA_DIM, enc=a.enc) if count else MemStudent(aux=aux_dim + EXTRA_DIM, enc=a.enc) if mem
+       else Student(aux=aux_dim)).to(dev)
+if a.init_mem:
+    ck = torch.load(a.init_mem, map_location=dev, weights_only=False)
+    old = MemStudent(**{k: v for k, v in ck["hp"].items() if k != "arch"}).to(dev)
+    old.load_state_dict(ck["net"])
+    net.graft_mem(old)
 if a.graft:
     ck = torch.load(a.graft, map_location=dev, weights_only=False)
     old = Student(**ck["hp"]).to(dev)
@@ -135,7 +153,28 @@ def save(path, **kw):
 
 
 def policy():
+    if count:
+        return CountStudentPolicy(net, **cam, **win)
     return MemStudentPolicy(net, **cam, **win) if mem else StudentPolicy(net)
+
+
+if count:                                   # the student's own counter, and per episode: own or true counter, injected error
+    gc = GateCounter(a.envs, dev)
+    own = torch.zeros(a.envs, dtype=torch.bool, device=dev)
+    inj = torch.zeros(a.envs, dtype=torch.bool, device=dev)
+    inj_at = torch.zeros(a.envs, dtype=torch.long, device=dev)
+    inj_sign = torch.ones(a.envs, dtype=torch.long, device=dev)
+    since = torch.full((a.envs,), 1000, dtype=torch.long, device=dev)       # steps since the last true pass event
+
+
+def draw_episode(mask, p_own):
+    global own, inj, inj_at, inj_sign
+    r = torch.rand(a.envs, 4, device=dev)
+    new_inj = r[:, 1] < a.inject
+    inj = torch.where(mask, new_inj, inj)
+    own = torch.where(mask, (r[:, 0] < p_own) | new_inj, own)               # an injected error is only meaningful on the own counter
+    inj_at = torch.where(mask, 50 + (r[:, 2] * 450).long(), inj_at)
+    inj_sign = torch.where(mask, torch.where(r[:, 3] < 0.5, -1, 1), inj_sign)
 
 
 @torch.no_grad()
@@ -153,6 +192,11 @@ def memory():
 for it in range(1, a.iters + 1):
     beta = 0.0 if a.resume else max(0.0, 1 - it / max(a.warm, 1e-9))
     imgs, vecs, acts, auxs, resets, mems, valids, ages = [], [], [], [], [], [], [], []
+    ctrs, plabs, rlabs = [], [], []
+    p_own = a.own_from + (a.own_to - a.own_from) * min(1.0, it / max(a.own_iters, 1))
+    if count and it == 1:
+        draw_episode(torch.ones(a.envs, dtype=torch.bool, device=dev), p_own)
+    ctr_ok = torch.zeros(2, device=dev)
     h0 = h.clone()
     net.eval()
     with torch.no_grad():
@@ -171,7 +215,23 @@ for it in range(1, a.iters + 1):
             done = cat([g.done for g in groups])
             resets.append(done)
             h = h * (~done)[:, None]
-            if mem:
+            if count:
+                true_k, goal = cat([g.env.next_gate for g in groups]), cat([g.env.goal for g in groups])
+                steps = cat([g.env.steps for g in groups])
+                hit = own & inj & (steps == inj_at)                         # push the counter one gate wrong
+                gc.k = torch.minimum((gc.k + torch.where(hit, inj_sign, 0)).clamp(min=0), goal)
+                kf = torch.where(own, gc.k, true_k)
+                ctr = net.ctr(kf, goal)
+                ctrs.append(ctr)
+                plabs.append(((since >= 1) & (since <= PASS_WINDOW)).float())
+                rlabs.append(true_k.clamp(max=K_MAX))
+                ctr_ok += torch.stack([((kf == true_k) & own).float().sum(), own.float().sum()])
+                m = memory()
+                mems.append(m[0]); valids.append(m[1]); ages.append(m[2])
+                mu, h = net.core(feat, v, h, *m, ctr=ctr)
+                pl, rl = net.heads(h, v, feat)
+                gc.update(pl, rl, goal)
+            elif mem:
                 m = memory()
                 mems.append(m[0]); valids.append(m[1]); ages.append(m[2])
                 mu, h = net.core(feat, v, h, *m)
@@ -182,9 +242,16 @@ for it in range(1, a.iters + 1):
             act = torch.where(use_teacher[:, None], ta, mu) + 0.05 * torch.randn_like(mu)
             k = 0
             for g in groups:
-                g.obs, _, _, g.done, _, _ = g.env.step(act[k:k + g.env.n])
+                g.obs, _, _, g.done, _, info = g.env.step(act[k:k + g.env.n])
+                g.passed = info["passed"]
                 k += g.env.n
             done = cat([g.done for g in groups])
+            if count:
+                passed = cat([g.passed for g in groups])
+                since = torch.where(done, 1000, torch.where(passed, 1, since + 1))
+                gc.reset(done)
+                draw_episode(done, p_own)
+                gc.k = torch.where(own, gc.k, cat([g.env.next_gate for g in groups]))
             use_teacher = torch.where(done, torch.rand(a.envs, device=dev) < beta, use_teacher)
             for g in groups:
                 g.sens.tick(g.done)
@@ -192,14 +259,22 @@ for it in range(1, a.iters + 1):
     if mem:
         M, Q, G = (torch.stack(x) for x in (mems, valids, ages))
         del cache
+    if count:
+        C, PL, RL = (torch.stack(x) for x in (ctrs, plabs, rlabs))
     net.train()
-    tot = torch.zeros(2, device=dev)
+    tot = torch.zeros(4, device=dev)
     for _ in range(a.epochs):
         for j in torch.randperm(a.envs, device=dev).chunk(a.chunks):
             f = net.encode(I[:, j].flatten(0, 1)).view(len(imgs), len(j), -1)
+            lp = lr = torch.zeros((), device=dev)
             if mem:                                     # the same as the loop below, with the h-free parts batched over time
-                mu, hs = net.unroll(f.repeat_interleave(FRAME_EVERY, 0), V[:, j], h0[j], M[:, j], Q[:, j], G[:, j], Z[:, j])
+                fr = f.repeat_interleave(FRAME_EVERY, 0)
+                mu, hs = net.unroll(fr, V[:, j], h0[j], M[:, j], Q[:, j], G[:, j], Z[:, j], ctr=C[:, j] if count else None)
                 la, lx = (mu - A[:, j]).square().mean(), (net.aux(hs) - X[:, j]).square().mean()
+                if count:
+                    pl, rl = net.heads(hs, V[:, j], fr)
+                    lp = torch.nn.functional.binary_cross_entropy_with_logits(pl, PL[:, j])
+                    lr = torch.nn.functional.cross_entropy(rl.flatten(0, 1), RL[:, j].flatten())
             else:
                 hh, la, lx = h0[j], 0.0, 0.0
                 for t in range(a.horizon):
@@ -209,17 +284,21 @@ for it in range(1, a.iters + 1):
                     lx = lx + (net.aux(hh) - X[t, j]).square().mean()
                 la, lx = la / a.horizon, lx / a.horizon
             opt.zero_grad(set_to_none=True)
-            (la + 0.5 * lx).backward()
+            (la + 0.5 * lx + a.w_pass * lp + a.w_read * lr).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
-            tot += torch.stack([la.detach(), lx.detach()]) / (a.epochs * a.chunks)
-    del I, V, A, X, Z, imgs, vecs, acts, auxs, resets, mems, valids, ages
+            tot += torch.stack([la.detach(), lx.detach(), lp.detach(), lr.detach()]) / (a.epochs * a.chunks)
+    del I, V, A, X, Z, imgs, vecs, acts, auxs, resets, mems, valids, ages, ctrs, plabs, rlabs
     sched.step()
     if it % 10 == 0:
-        la, lx = tot.tolist()
+        la, lx, lp, lr = tot.tolist()
         rss, gpu = psutil.Process().memory_info().rss / 1e9, torch.mps.driver_allocated_memory() / 1e9 if dev.type == "mps" else 0.0
         row = dict(it=it, t=round(time.time() - t0), beta=round(beta, 2), act_loss=la, aux_loss=lx, rss=rss, gpu=gpu)
         msg = f"it {it} t {row['t']}s beta {beta:.2f} act {la:.4f} aux {lx:.4f}"
+        if count:
+            ok, n_own = ctr_ok.tolist()
+            row.update(pass_loss=lp, read_loss=lr, p_own=p_own, own_counter_right=ok / max(n_own, 1))
+            msg += f" pass {lp:.4f} read {lr:.4f} own {p_own:.2f} counter-right {ok / max(n_own, 1):.3f}"
         for g in groups:
             s, tag = g.env.pop_stats(), "long" if g.env.long else "two"
             row[tag] = s
@@ -237,7 +316,7 @@ for it in range(1, a.iters + 1):
         score, ev = 0.0, {}
         for g in groups:                                # the selection score weighs both course types equally
             e = evaluate(policy(), a.eval_episodes, 1.0, a.device, seed=777, course_cfg=g.ccfg)
-            tag = "long" if g.ccfg is not None else "two"
+            tag = "long" if g.env.long else "two"
             ev[tag] = e
             score += (e["success_rate"] - 0.05 * (e["avg_lap_s"] or 10) / (e.get("gates_avg") or 2) * 2) / len(groups)
             print(f"EVAL {tag} d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()

@@ -68,6 +68,7 @@ class CourseCfg:
     bounds_hi: tuple = (46.0, 8.0, 6.0)
     num_cyl: int = 4
     num_box: int = 2
+    numbers: bool = False        # renderer only: gate i shows the number i+1 on a sign and has rainbow colour i % 7 (render.number_mask)
     # miss rule
     miss_lateral: float = 3.0
     miss_overshoot: float = 2.0

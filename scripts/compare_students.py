@@ -1,12 +1,14 @@
 """Compare camera students on the same layouts: two-gate and long courses, nominal and randomised conditions, and (for MemStudent)
 with the old frames blanked. python scripts/compare_students.py checkpoints/student.pt runs/s2d/best.pt --episodes 2000 --seeds 11 12
-Writes one JSON row per (checkpoint, case, course, seed) to --out."""
+CountStudent checkpoints also get counter statistics and the cases true / nocorrect / inject / inject_nocorrect / nonumbers.
+--numbers renders numbered gates (needed for checkpoints trained with them). Writes one JSON row per (checkpoint, case, course, seed)."""
 import argparse, json, os, sys
 from dataclasses import replace
 
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from dronerl.course import CourseCfg
 from dronerl.evaluate import evaluate
 from dronerl.physics import QuadParams
 from dronerl.student import student_policy
@@ -20,6 +22,8 @@ p.add_argument("--cases", nargs="+", default=["nominal", "fov", "lat35", "lat50"
 p.add_argument("--courses", nargs="+", default=["two", "long"])
 p.add_argument("--out", default="results/students_compare.jsonl")
 p.add_argument("--device", default="mps")
+p.add_argument("--numbers", action="store_true", help="numbered gates (CourseCfg.numbers), except in the case 'nonumbers'")
+p.add_argument("--window", action="store_true", help="MemStudent/CountStudent: windowed long-course frames, as in training")
 a = p.parse_args()
 
 P = QuadParams()
@@ -29,13 +33,68 @@ CASES = {   # name: (params, policy kwargs)
     "lat35": (replace(P, latency=0.035, latency_range=(0.035, 0.035)), {}),
     "lat50": (replace(P, latency=0.050, latency_range=(0.050, 0.050)), {}),
     "blank": (P, dict(blank=True)),
+    "true": (P, dict(counter="true")),
+    "nocorrect": (P, dict(counter_kw=dict(correct=False))),
+    "inject": (P, dict(inject=1.0)),
+    "inject_nocorrect": (P, dict(inject=1.0, counter_kw=dict(correct=False))),
+    "nonumbers": (P, {}),
 }
+COUNT_ONLY = ("true", "nocorrect", "inject", "inject_nocorrect")
+
+
+class CounterStats:
+    """Wraps a CountStudentPolicy and records, per flight while it lasts, whether its counter matched the simulator's count.
+    Within 0.3 s after a true pass event the counter may lag (the detector is trained to fire within 0.1 s), so those steps
+    are not judged."""
+
+    def __init__(self, pol):
+        self.pol = pol
+
+    def reset(self, env):
+        self.pol.reset(env)
+        n, d = env.n, env.device
+        self.live = torch.ones(n, dtype=torch.bool, device=d)
+        self.since = torch.full((n,), 1000, dtype=torch.long, device=d)
+        z = lambda: torch.zeros(n, dtype=torch.bool, device=d)
+        self.behind, self.ahead, self.hit, self.right_end = z(), z(), z(), z()
+        step = env.step
+
+        def wrapped(action):
+            out = step(action)
+            done, info = out[3], out[5]
+            self.since = torch.where(info["passed"], 1, self.since + 1)
+            self.live = self.live & ~done
+            return out
+        env.step = wrapped
+
+    def __call__(self, env, obs):
+        a = self.pol(env, obs)
+        k, true = self.pol.k_used, env.next_gate
+        judge = self.live & (self.since > 30)
+        self.behind |= judge & (k < true)
+        self.ahead |= judge & (k > true)
+        if self.pol.inject > 0:
+            self.hit |= self.pol.inj & (env.steps == self.pol.inj_at) & self.live
+        self.right_end = torch.where(self.live, k == true, self.right_end)
+        return a
+
+    def summary(self):
+        n = self.live.numel()
+        out = dict(counter_always_right=(~self.behind & ~self.ahead).float().mean().item(), counter_ever_behind=self.behind.float().mean().item(),
+                   counter_ever_ahead=self.ahead.float().mean().item())
+        if self.pol.inject > 0:
+            h = self.hit
+            out.update(injected=int(h.sum()), recovered=(self.right_end & h).float().sum().item() / max(int(h.sum()), 1))
+        return out
 for ck in a.checkpoints:
-    mem = torch.load(ck, map_location="cpu", weights_only=False)["hp"].get("arch") == "mem"
+    arch = torch.load(ck, map_location="cpu", weights_only=False)["hp"].get("arch")
+    mem, cnt = arch in ("mem", "count"), arch == "count"
     for case in a.cases:
         params, kw = CASES[case]
-        if not mem and case == "blank":
+        if (not mem and case == "blank") or (not cnt and case in COUNT_ONLY):
             continue
+        if mem and a.window:
+            kw = dict(kw, window=True)
         for course in a.courses:
             for seed in a.seeds:
                 pol = student_policy(ck, a.device, **kw) if mem else student_policy(ck, a.device)
@@ -47,9 +106,15 @@ for ck in a.checkpoints:
                         pol.h = torch.zeros(env.n, pol.net.hp["hidden"], device=env.device)
                         pol.feat, pol.first = pol.net.encode(pol.s.img), True
                     pol.reset = reset_fov
-                r = evaluate(pol, a.episodes, 1.0, a.device, seed, params=params, course_cfg=TrackCfg() if course == "long" else None)
-                row = dict(checkpoint=ck, case=case, course=course, seed=seed, **{k: r.get(k) for k in (
+                num = a.numbers and case != "nonumbers"
+                ccfg = TrackCfg(numbers=num) if course == "long" else CourseCfg(numbers=num)
+                if cnt:
+                    pol = CounterStats(pol)
+                r = evaluate(pol, a.episodes, 1.0, a.device, seed, params=params, course_cfg=ccfg)
+                row = dict(checkpoint=ck, case=case, course=course, seed=seed, numbers=num, **{k: r.get(k) for k in (
                     "episodes", "success_rate", "crash_rate", "miss_rate", "timeout_rate", "avg_lap_s", "gate_pass_rate", "fail_reasons")})
+                if cnt:
+                    row.update(pol.summary())
                 print(json.dumps(row), flush=True)
                 with open(a.out, "a") as f:
                     f.write(json.dumps(row) + "\n")

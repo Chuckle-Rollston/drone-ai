@@ -43,6 +43,37 @@ def gate_style(i, last, marks):
     return RAINBOW[i % 7], "finish" if last else SYMBOLS[i % 4]
 
 
+# Numbered gates (CourseCfg.numbers): the sign on top of gate i shows its number i+1 in seven-segment digits, and the gate has
+# rainbow colour (number-1) % 7, so neighbours differ in colour at a range where the digits are no longer legible.
+DIGIT_H, DIGIT_W, DIGIT_T = 1.10, 0.52, 0.17        # m: digit height, width and bar thickness on the 1.5 m board
+DIGIT_GAP = 0.34                                    # m: centre of each digit from the board centre when there are two
+
+
+def _seven_segment(d, u, w):
+    """Mask of the lit bars of digit d (tensor of whole numbers 0-9) at digit-cell coordinates u (right), w (up), centred cell."""
+    H, W, T = DIGIT_H / 2, DIGIT_W / 2, DIGIT_T / 2
+    au = u.abs() < W
+    hor = lambda wc: au & ((w - wc).abs() < T)
+    ver = lambda side, upper: ((u - side * (W - T)).abs() < T) & (((w >= 0) & (w < H)) if upper else ((w < 0) & (w > -H)))
+    ne = lambda *ks: torch.stack([d != k for k in ks]).all(0)
+    eq = lambda *ks: torch.stack([d == k for k in ks]).any(0)
+    bars = ((hor(H - T), ne(1, 4)), (ver(1, True), ne(5, 6)), (ver(1, False), d != 2), (hor(-H + T), ne(1, 4, 7)),
+            (ver(-1, False), eq(0, 2, 6, 8)), (ver(-1, True), ne(1, 2, 3, 7)), (hor(0.0), ne(0, 1, 7)))
+    out = torch.zeros_like(au)
+    for m, lit in bars:
+        out = out | (m & lit)
+    return out
+
+
+def number_mask(num, u, w):
+    """Lit pixels of the number num (1-99) on a sign, u to the reader's right and w up from the board centre."""
+    tens = torch.floor(num / 10)
+    units = num - 10 * tens
+    one = _seven_segment(units, u, w)
+    two = _seven_segment(tens, u + DIGIT_GAP, w) | _seven_segment(units, u - DIGIT_GAP, w)
+    return torch.where(tens > 0, two, one)
+
+
 def sign_ink(i):
     """Symbol colour that stands out from rainbow colour i: dark on orange, yellow and green, white on the others."""
     return 0.03 if i % 7 in (1, 2, 3) else 1.0
@@ -119,7 +150,7 @@ def _pack(tensors, n):
 
 def _trace(packed, layout, u, v, pix, geom):
     """Returns rgb (N,H,W,3) in [0,1] and depth (N,H,W). `geom` and `layout` are static Python values."""
-    h_in, border, depth, lo, hi, marks = geom
+    h_in, border, depth, lo, hi, marks, numbers = geom
     app = {name: packed[:, k:k + size].view(-1, *shape) for name, k, size, shape in layout}
     cam_pos, cam_quat, gate_pos, gate_yaw, cyl_xy, cyl_r, cyl_h, box_pos, box_half, box_yaw = (app[k] for k in (
         "cam_pos", "cam_quat", "gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "box_pos", "box_half", "box_yaw"))
@@ -243,7 +274,11 @@ def _trace(packed, layout, u, v, pix, geom):
         rim = torch.maximum(hy.abs(), hz.abs()) < h_in + 0.22 * border
         hatch = torch.floor((hy + hz) * 5.0)
         hatch = (hatch - 2 * torch.floor(hatch * 0.5)) * 0.45 + 0.12
-        if marks:
+        if numbers:                                             # colour follows the gate's number, not its slot
+            num = e(app["gate_num"][:, i]) if "gate_num" in app else torch.full_like(fx, float(i + 1))
+            ci = torch.remainder(num - 1, 7)
+            base = tuple(sum(torch.where(ci == j, app["gate"][:, j, k, None, None], 0.0) for j in range(7)) for k in range(3))
+        elif marks:
             base = rgb_of(app["gate"][:, i % 7])
         elif "gate_last" in app:                                # long track: the finish gate has the second colour
             k = app["gate_last"][:, i, None]
@@ -255,7 +290,16 @@ def _trace(packed, layout, u, v, pix, geom):
         # the frame is partly self-lit (racing gates are bright fabric or LED), so it never goes black in shade
         s = 0.55 + 0.45 * shade(lam)
         face = tuple(s * torch.where(is_back, b * hatch, torch.where(on_x, f, b * 0.7)) for b, f in zip(base, front))
-        if marks:                                               # sign: the board's faces lie in those of the frame
+        if numbers:                                             # sign with the number; the reader's right is -y
+            y, z = og[1] + fx * dg[1], og[2] + fx * dg[2] - h_out - SIGN_HALF
+            S = SIGN_HALF
+            sym = number_mask(num, -y, z)
+            ink = torch.where((ci >= 1) & (ci <= 3), 0.03, 1.0)   # dark on orange, yellow and green, white on the others
+            s, back = 0.55 + 0.45 * shade(sgn[0]), dg[0] < 0
+            sign = (torch.maximum(y.abs(), z.abs()) < S) & (fx > NEAR)
+            face = tuple(torch.where(sign, s * torch.where(back, 0.2 * b, torch.where(sym, ink, b)), f) for b, f in zip(base, face))
+            ok, t = ok | sign, torch.where(sign, fx, t)
+        elif marks:                                             # sign: the board's faces lie in those of the frame
             y, z = og[1] + fx * dg[1], og[2] + fx * dg[2] - h_out - SIGN_HALF
             ay, q, kind = y.abs(), y * y + z * z, SYMBOLS[i % 4]
             m, S = torch.maximum(ay, z.abs()), SIGN_HALF
@@ -325,13 +369,14 @@ class Renderer:
         self.v = (-(torch.arange(height, device=device, dtype=torch.float32) + 0.5 - height / 2) / self.focal)[None, :, None]
         c = course_cfg
         self.geom = (float(c.gate_half), float(c.gate_border), float(c.gate_depth),
-                     tuple(map(float, c.bounds_lo)), tuple(map(float, c.bounds_hi)), getattr(c, "marks", False))
+                     tuple(map(float, c.bounds_lo)), tuple(map(float, c.bounds_hi)), getattr(c, "marks", False),
+                     getattr(c, "numbers", False))
         self.compile = compile
         self._compiled = None
         self._gen = torch.Generator(device=self.device).manual_seed(seed)
         light = torch.tensor([-0.45, 0.35, 0.82])
         default = dict(
-            gate=torch.tensor(RAINBOW if self.geom[-1] else GATE_COLORS),
+            gate=torch.tensor(RAINBOW if self.geom[5] or self.geom[6] else GATE_COLORS),
             cyl=torch.tensor([CYL_COLORS[i % 4] for i in range(max(1, c.num_cyl))]),
             box=torch.tensor([BOX_COLORS[i % 2] for i in range(max(1, c.num_box))]),
             ground_a=torch.tensor([0.24, 0.30, 0.24]), ground_b=torch.tensor([0.50, 0.56, 0.46]),
@@ -374,7 +419,7 @@ class Renderer:
             return r * lv.view(-1, *[1] * (len(shape) - 1))
 
         # rainbow neighbours are as little as 0.37 apart in their most different channel, so at 0.22 they could swap
-        for key, amp in dict(gate=0.12 if self.geom[-1] else 0.22, cyl=0.45, box=0.45, ground_a=0.22, ground_b=0.3, wall=0.3, horizon=0.2,
+        for key, amp in dict(gate=0.12 if self.geom[5] or self.geom[6] else 0.22, cyl=0.45, box=0.45, ground_a=0.22, ground_b=0.3, wall=0.3, horizon=0.2,
                              zenith=0.3).items():
             put(key, (base[key] + amp * rand(key)).clamp(0.02, 1.0))
         light = base["light"] + 0.9 * rand("light")
@@ -384,8 +429,9 @@ class Renderer:
         for key, octaves in dict(tex=1.0, haze=1.5, gain=0.7).items():       # log-uniform
             put(key, base[key] * torch.exp2(octaves * rand(key)))
 
-    def render(self, course_state, cam_pos, cam_quat, drone_pos=None, drone_quat=None):
-        """-> uint8 rgb (N,H,W,3), float depth (N,H,W) in metres along the optical axis (FAR for sky)."""
+    def render(self, course_state, cam_pos, cam_quat, drone_pos=None, drone_quat=None, gate_num=None):
+        """-> uint8 rgb (N,H,W,3), float depth (N,H,W) in metres along the optical axis (FAR for sky).
+        gate_num (N,G): numbers shown on the gates with CourseCfg.numbers (default: slot + 1)."""
         s, n = course_state, cam_pos.shape[0]
         use = self.compile
         if use is None:
@@ -405,6 +451,8 @@ class Renderer:
                 tensors["gate_last"] = s.gate_last
             if self.fov_scale is not None:
                 tensors["fov"] = self.fov_scale[:, None]
+            if gate_num is not None and self.geom[6]:
+                tensors["gate_num"] = gate_num
             tensors.update(self.appearance)
             if drone_pos is not None:
                 tensors.update(drone_pos=drone_pos, drone_quat=drone_quat)

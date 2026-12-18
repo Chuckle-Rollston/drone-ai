@@ -50,6 +50,18 @@ only a camera student could learn from them, and none has been trained on them y
 The shipped teacher came from a chain of resumed runs (LOG.md), not from exactly these commands; the first command as written has not been run end to end.
 Each run writes `metrics.jsonl`, `best.pt`, `last.pt` and a copy of its source to `runs/<name>/`. Start long runs with `nohup ... &`.
 
+Options added for the long-course teacher (all off by default, so older runs and results are unchanged):
+```
+--phys latency_walk=0.004 latency_jitter=0.002 tw_range=3,10   # latency moving within 10-30 ms in flight; thrust-to-weight 3:1 to 10:1
+--track gap_share=0.15                                         # gap curriculum: cylinder pairs on the racing line in 15% of courses
+--obst-enc rel                                                 # relational obstacle encoder (attention over obstacle pairs)
+--lap-weight 0.1 --gap-eval 256                                # checkpoint score weights lap time more; log the gap test at each eval
+# swap a checkpoint's pooled obstacle encoders for the relational one before fine-tuning it with --obst-enc rel
+.venv/bin/python scripts/fold_encoder.py checkpoints/teacher_long.pt runs/x_fold/folded.pt --long --track gap_share=0.15 --phys ...
+# through the gap or around it? fixed test courses with 1.2-3 m gaps (media/courses/gaps)
+.venv/bin/python scripts/gap_test.py checkpoints/teacher_long.pt --episodes 2000 --seed 11
+```
+
 ## Human demonstrations (optional)
 ```
 .venv/bin/python -m dronerl.demos flight.csv course.json out.npz --source human   # format documented in dronerl/demos.py

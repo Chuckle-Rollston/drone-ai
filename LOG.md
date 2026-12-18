@@ -289,3 +289,9 @@
 - l1g iteration 200: eval 50.5%, gap test 2 m 0.4% through with 23% cylinder crashes. Worse at every check; stopped (PID 98626).
   The route input alone did not make the network use it against its obstacle reflex.
 - l1h at iteration 60: training success 23% (blind start), per gate 0.76 -> 0.79; slow but rising.
+- Correction: the l1g stop above was at ~14:12, not 14:25.
+- Zero-training probe: teacher_long flying "virtual gates" put on the route 6 m and 12 m ahead, obstacles hidden: through 98-99%
+  but cylinder crashes 32-74% (2-3 m gaps). Not usable as it is; dropped.
+- l1i (14:18, PID see runs/l1i): l1h's tracker set-up with a wider route margin and a tighter tracking term: `--track ref_inflate=0.5`
+  (route keeps 0.5 m from obstacle surfaces, so gaps under ~1 m of free width are routed round), `k_xt=0.1 xt_free=0.3`,
+  mid_start 0.4 at +-0.3 m, seed 1. In l1g's slot.

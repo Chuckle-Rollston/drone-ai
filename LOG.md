@@ -251,3 +251,15 @@
 - l1f (13:01, PID 93832): starts anywhere 0-95% along a leg (so also inside the decision window before a gate), +-0.5 m,
   10-20 m/s, 40% of resets; stronger cross-track term (k_xt 0.05, free 0.75 m); lr decay from 400. Same base as l1d/l1e otherwise.
   Stopped l1e (PID 88832).
+
+## 2026-12-18 13:40 - l1f iteration 100; fallback prepared: the route as an input (not launched yet)
+- l1f iteration 100: eval 73.5%, s/gate 0.86, gap test 2 m 0.08% through. Still nothing; stop rule: if still ~0% at iteration 300
+  (~14:00), stop it and launch l1g.
+- Prepared (coordinator's fallback): `EnvCfg.route_obs` (default 0, observation unchanged): the next N points of the obstacle-aware
+  shortest route, every `route_step` m along it from the point nearest the drone, running on into the next leg, in the body frame /10,
+  appended after all other columns (raw, not normalised; raw_from and every hard-coded column unchanged). `scripts/graft_route.py`
+  widens teacher_long's first layers with zero weights (critic extras shifted). Checked: grafted net gives identical actions and values
+  (test), and the same evaluation to the digit on 512 courses (seed 11). Policies carry the route settings in their checkpoint and
+  evaluate() applies them. `--reset-std` in train.py raises the action std after loading.
+- Planned l1g: resume runs/l1g/graft.pt (6 points, 2.5 m), l1f's settings plus `route_obs=6 route_step=2.5 --reset-std 0.3`,
+  lr decay from 300, 1000 iterations.

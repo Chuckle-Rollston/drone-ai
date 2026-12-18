@@ -21,5 +21,13 @@ def load_policy(path, device):
 
 
 def teacher_policy(path, device):
-    net, _ = load_teacher(path, device)
-    return lambda env, obs: net.act_mean(obs)
+    net, ck = load_teacher(path, device)
+    f = lambda env, obs: net.act_mean(obs)
+    f.env_overrides = env_overrides(ck)
+    return f
+
+
+def env_overrides(ck):
+    """EnvCfg fields a checkpoint's observation depends on (the route points), for evaluate() to apply."""
+    e = ck.get("env_cfg") or {}
+    return {k: e[k] for k in ("route_obs", "route_step")} if e.get("route_obs", 0) > 0 else {}

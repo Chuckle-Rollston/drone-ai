@@ -26,6 +26,7 @@ p.add_argument("--obst-enc", nargs="?", const="pool", default="", choices=["", "
                     "pool+rel (graft rel onto a pool checkpoint)")
 p.add_argument("--retry", type=float, default=0.0, help="probability of re-flying a failed layout")
 p.add_argument("--final-std", type=float, default=0.0, help="anneal the action std cap to this during lr decay")
+p.add_argument("--reset-std", type=float, default=0.0, help="set the policy's action std to this after loading")
 p.add_argument("--critic-warmup", type=int, default=0, help="iterations that train only the critic (use after behaviour cloning)")
 p.add_argument("--lap-weight", type=float, default=0.05, help="checkpoint score = success - this x lap time (long: 2 x s per gate)")
 p.add_argument("--gap-eval", type=int, default=0, help="at each eval also fly this many episodes on the 2 m gap test courses")
@@ -73,6 +74,10 @@ if a.resume:
         for g in ppo.opt.param_groups:
             g["lr"] = ppo.lr
     env.set_curriculum(a.start_difficulty if a.long else max(a.start_difficulty, ck.get("difficulty", 0.0)))
+if a.reset_std:                # more exploration at the start of a fine-tune; the std cap still applies
+    with torch.no_grad():
+        net.log_std.fill_(math.log(a.reset_std))
+    pcfg.max_log_std = max(pcfg.max_log_std, math.log(a.reset_std))
 env.reset_mask(torch.ones(a.envs, dtype=torch.bool, device=env.device))
 ppo.obs, ppo.priv = env.observe()
 
@@ -128,7 +133,9 @@ for it in range(1, a.iters + 1):
         score = e["success_rate"] - a.lap_weight * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 0.05: 1 s of lap time is worth 5 points
         if a.gap_eval:
             from dronerl.gaps import gap_eval
-            g, _ = gap_eval(lambda _, o: net.act_mean(o), 2.0, a.gap_eval, device=a.device, seed=777, params=qp)
+            act = lambda _, o: net.act_mean(o)
+            act.env_overrides = {k: getattr(ecfg, k) for k in ("route_obs", "route_step")} if ecfg.route_obs else {}
+            g, _ = gap_eval(act, 2.0, a.gap_eval, device=a.device, seed=777, params=qp)
             e["gap2"] = {k: g[k] for k in ("success_rate", "through", "avg_lap_s", "cylinder_crash")}
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:

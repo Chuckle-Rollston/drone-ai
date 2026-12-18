@@ -202,3 +202,45 @@ def test_mid_start_lateral_offset():
     env.reset_mask(torch.ones(512, dtype=torch.bool))
     y = env.sim.pos[:, 1]
     assert (y.abs() <= 0.8 + 1e-5).all() and (y > 0.6).any() and (y < -0.6).any()
+
+
+def _straight3():
+    return TrackState(gate_pos=torch.tensor([[[12.0, 0.0, 1.5], [26.0, 0.0, 2.5], [40.0, 0.0, 1.5]]]), gate_yaw=torch.zeros(1, 3),
+                      cyl_xy=torch.zeros(1, 6, 2), cyl_r=torch.full((1, 6), 0.3), cyl_h=torch.ones(1, 6), cyl_on=torch.zeros(1, 6, dtype=torch.bool),
+                      box_pos=torch.zeros(1, 3, 3), box_half=torch.ones(1, 3, 3), box_yaw=torch.zeros(1, 3), box_on=torch.zeros(1, 3, dtype=torch.bool),
+                      start_pos=torch.tensor([[0.0, 0.0, 1.5]]), start_yaw=torch.zeros(1), n_gates=torch.tensor([3]), gate_last=torch.tensor([[0.0, 0.0, 1.0]]))
+
+
+def test_route_points_hand_geometry():
+    env = RaceEnv(2, "cpu", EnvCfg(route_obs=6, route_step=2.5), TrackCfg(layout=_straight3()), seed=1, auto_reset=False)
+    env.fixed_difficulty = 0.0
+    env.reset_mask(torch.ones(2, dtype=torch.bool))
+    env.sim.pos = torch.tensor([[3.0, 0.5, 1.5], [10.0, -0.3, 1.5]])
+    pts = env.route_ahead()
+    for i, x0 in enumerate((3.0, 10.0)):
+        x = x0 + 2.5 * torch.arange(1, 7)
+        z = torch.where(x <= 12, 1.5, 1.5 + (x - 12) / 14)                    # leg 1 climbs from 1.5 to 2.5 m
+        assert torch.allclose(pts[i], torch.stack([x, torch.zeros(6), z], 1), atol=1e-4)
+    obs, _ = env.observe()
+    assert obs.shape[1] == 131 + 18 and env.raw_from == 62
+
+
+def test_route_graft_is_identical():
+    from scripts.graft_route import graft
+    from dronerl.ppo import ActorCritic
+    ck = torch.load("checkpoints/teacher_long.pt", map_location="cpu", weights_only=False)
+    old = ActorCritic(**ck["hp"])
+    old.load_state_dict(ck["net"])
+    new, hp = graft(ck, 18)
+    env = RaceEnv(32, "cpu", EnvCfg(route_obs=6, bank_size=256), TrackCfg(), seed=2)
+    env.set_curriculum(1.0)
+    env.reset_mask(torch.ones(32, dtype=torch.bool))
+    for _ in range(20):
+        obs, priv = env.observe()
+        env.step(new.act_mean(obs).detach())
+    obs, priv = env.observe()
+    o_old = obs[:, :131]
+    p_old = torch.cat([obs[:, :131], priv[:, 149:]], 1)
+    with torch.no_grad():
+        assert torch.allclose(new.act_mean(obs), old.act_mean(o_old), atol=1e-6)
+        assert torch.allclose(new.value(priv), old.value(p_old), atol=1e-5)

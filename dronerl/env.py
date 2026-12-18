@@ -45,6 +45,9 @@ class EnvCfg:
                                    # experiences lines it would not explore by itself, such as between two obstacles. 0 = off
     mid_frac: tuple = (0.05, 0.6)  # ... where along the leg's route
     mid_speed: tuple = (6.0, 14.0) # ... and how fast, along the route
+    route_obs: int = 0             # long tracks: append this many points of the obstacle-aware shortest route ahead of the drone
+                                   # to the observation (body frame, /10, after everything else, not normalised). 0 = off
+    route_step: float = 2.5        # m along the route between those points
     mid_lat: float = 0.0           # ... up to this many metres to either side of the route (uniform), heading unchanged
     cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
     view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
@@ -64,7 +67,7 @@ class RaceEnv:
         self.cfg = cfg or EnvCfg()
         self.sim = QuadSim(num_envs, device, params or QuadParams(), dt=self.cfg.dt, seed=seed)
         self.long = isinstance(course_cfg, TrackCfg)
-        if self.cfg.k_xt > 0 or self.cfg.mid_start > 0:
+        if self.cfg.k_xt > 0 or self.cfg.mid_start > 0 or self.cfg.route_obs > 0:
             assert self.long, "the cross-track reward and mid-course starts need a long track"
             course_cfg = dataclasses.replace(course_cfg, ref_path=True)
         self.course = (Track if self.long else Course)(num_envs, device, course_cfg or CourseCfg(), seed=seed + 1)
@@ -178,6 +181,45 @@ class RaceEnv:
         return (torch.where(m, torch.cat((xy, z[:, None]), 1), pos0), torch.where(m, vel + vel0, vel0),
                 torch.where(mid, torch.atan2(dirn[:, 1], dirn[:, 0]), yaw0), torch.where(mid, k, torch.zeros_like(k)))
 
+    def route_ahead(self):
+        """(N,route_obs,3) world points every route_step metres along the reference route ahead of the drone: on the route of
+        the leg being flown, from the point closest to the drone, continuing onto the next leg's route. Heights vary linearly
+        along each leg between its end heights. Points beyond the end of the next leg stay at its end."""
+        c, st, n = self.cfg, self.course.state, self.n
+        ar = torch.arange(n, device=self.device)
+        leg = torch.minimum(self.next_gate, self.goal - 1)
+        nxt = torch.minimum(leg + 1, self.goal - 1)
+        ra, rb = self.course.ref[ar, leg], self.course.ref[ar, nxt]               # (N,K,2)
+        K = ra.shape[1]
+        z = st.gate_pos[..., 2]
+        z0 = torch.where(leg > 0, z[ar, (leg - 1).clamp(min=0)], st.start_pos[:, 2])
+        z1, z2 = z[ar, leg], z[ar, nxt]
+
+        def heights(r, za, zb):
+            d = (r[:, 1:] - r[:, :-1]).norm(dim=-1)
+            cum = torch.cat([torch.zeros_like(d[:, :1]), d.cumsum(1)], 1)
+            return za[:, None] + (zb - za)[:, None] * cum / cum[:, -1:].clamp(min=1e-6)
+
+        pts = torch.cat([torch.cat([ra, heights(ra, z0, z1)[..., None]], -1),
+                         torch.cat([rb, heights(rb, z1, z2)[..., None]], -1)], 1)  # (N,2K,3)
+        seg = pts[:, 1:] - pts[:, :-1]
+        sl = seg[..., :2].norm(dim=-1)                                            # plan-view lengths (N,2K-1)
+        cum = sl.cumsum(1)
+        # closest point on the current leg's route (its first K-1 segments)
+        a, d = pts[:, :K - 1, :2], seg[:, :K - 1, :2]
+        p = self.sim.pos[:, None, :2]
+        t = (((p - a) * d).sum(-1) / d.square().sum(-1).clamp(min=1e-12)).clamp(0, 1)
+        dist = (p - (a + t[..., None] * d)).norm(dim=-1)
+        j = dist.argmin(1)
+        s0 = cum[ar, j] - sl[ar, j] * (1 - t[ar, j])
+        tgt = s0[:, None] + c.route_step * torch.arange(1, c.route_obs + 1, device=self.device)          # (N,P)
+        tgt = torch.minimum(tgt, cum[:, -1:])
+        k = (cum[:, None] < tgt[..., None]).sum(-1).clamp(max=seg.shape[1] - 1)                          # (N,P)
+        lk = sl.gather(1, k)
+        f = ((tgt - (cum.gather(1, k) - lk)) / lk.clamp(min=1e-6)).clamp(0, 1)
+        base = pts.gather(1, k[..., None].expand(-1, -1, 3))
+        return base + f[..., None] * seg.gather(1, k[..., None].expand(-1, -1, 3))
+
     def _targets(self):
         """Centres (N,G+2,3) and yaws (N,G+2): the gates in order, then two virtual points straight beyond the last one."""
         st = self.course.state
@@ -234,9 +276,11 @@ class RaceEnv:
             pos / 10, vel, Ro.reshape(self.n, 9), s.omega / 10, s.motor / w_nom,
             self.hist.reshape(self.n, -1), corners,
             torch.nn.functional.one_hot(phase, 3).float(), obst, on], 1)
+        self.raw_from = obs.shape[1] - 3 - obst.shape[1] - on.shape[1]   # one-hot and obstacle features: already scaled
+        if self.cfg.route_obs > 0:                    # last, so every column before keeps its place
+            obs = torch.cat([obs, (wb(self.route_ahead() - s.pos[:, None]) / 10).reshape(self.n, -1)], 1)
         priv = torch.cat([obs, wind / 5, clock[:, None],
                           self.since_g2[:, None] / self.cfg.finish_steps, self.level[:, None]], 1)
-        self.raw_from = obs.shape[1] - 3 - obst.shape[1] - on.shape[1]   # one-hot and obstacle features: already scaled
         return obs, priv
 
     def step(self, action):

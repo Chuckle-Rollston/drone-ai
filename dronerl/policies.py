@@ -30,4 +30,7 @@ def teacher_policy(path, device):
 def env_overrides(ck):
     """EnvCfg fields a checkpoint's observation depends on (the route points), for evaluate() to apply."""
     e = ck.get("env_cfg") or {}
-    return {k: e[k] for k in ("route_obs", "route_step")} if e.get("route_obs", 0) > 0 else {}
+    out = {k: e[k] for k in ("route_obs", "route_step")} if e.get("route_obs", 0) > 0 else {}
+    if e.get("obst_obs", True) is False:
+        out["obst_obs"] = False
+    return out

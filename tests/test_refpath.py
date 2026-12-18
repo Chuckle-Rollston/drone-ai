@@ -244,3 +244,14 @@ def test_route_graft_is_identical():
     with torch.no_grad():
         assert torch.allclose(new.act_mean(obs), old.act_mean(o_old), atol=1e-6)
         assert torch.allclose(new.value(priv), old.value(p_old), atol=1e-5)
+
+
+def test_obstacles_hidden_from_actor_only():
+    envs = [RaceEnv(16, "cpu", EnvCfg(route_obs=4, obst_obs=f, bank_size=64), TrackCfg(), seed=5) for f in (True, False)]
+    for e in envs:
+        e.set_curriculum(1.0)
+        e.reset_mask(torch.ones(16, dtype=torch.bool))
+    (o1, p1), (o0, p0) = [e.observe() for e in envs]
+    k = envs[0].raw_from + 3
+    assert torch.equal(p1, p0) and o1[:, k:k + 66].abs().sum() > 0
+    assert (o0[:, k:k + 66] == 0).all() and torch.equal(o0[:, :k], o1[:, :k]) and torch.equal(o0[:, k + 66:], o1[:, k + 66:])

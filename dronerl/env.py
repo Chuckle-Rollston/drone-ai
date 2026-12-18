@@ -48,6 +48,8 @@ class EnvCfg:
     route_obs: int = 0             # long tracks: append this many points of the obstacle-aware shortest route ahead of the drone
                                    # to the observation (body frame, /10, after everything else, not normalised). 0 = off
     route_step: float = 2.5        # m along the route between those points
+    obst_obs: bool = True          # False: the actor's obstacle features and flags are zeros (the critic still sees them); with
+                                   # route_obs the policy then only tracks the planned route ("map + planner + tracker")
     mid_lat: float = 0.0           # ... up to this many metres to either side of the route (uniform), heading unchanged
     cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
     view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
@@ -281,6 +283,9 @@ class RaceEnv:
             obs = torch.cat([obs, (wb(self.route_ahead() - s.pos[:, None]) / 10).reshape(self.n, -1)], 1)
         priv = torch.cat([obs, wind / 5, clock[:, None],
                           self.since_g2[:, None] / self.cfg.finish_steps, self.level[:, None]], 1)
+        if not self.cfg.obst_obs:
+            k = self.raw_from + 3
+            obs = torch.cat([obs[:, :k], torch.zeros_like(obs[:, k:k + obst.shape[1] + on.shape[1]]), obs[:, k + obst.shape[1] + on.shape[1]:]], 1)
         return obs, priv
 
     def step(self, action):

@@ -135,6 +135,8 @@ for it in range(1, a.iters + 1):
             from dronerl.gaps import gap_eval
             act = lambda _, o: net.act_mean(o)
             act.env_overrides = {k: getattr(ecfg, k) for k in ("route_obs", "route_step")} if ecfg.route_obs else {}
+            if not ecfg.obst_obs:
+                act.env_overrides["obst_obs"] = False
             g, _ = gap_eval(act, 2.0, a.gap_eval, device=a.device, seed=777, params=qp)
             e["gap2"] = {k: g[k] for k in ("success_rate", "through", "avg_lap_s", "cylinder_crash")}
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)

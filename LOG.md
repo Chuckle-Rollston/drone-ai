@@ -227,3 +227,17 @@
   training mix) are below that so far.
 - s2e queued: `scripts/after.sh 81630 ... distill.py --name s2e --arch count --init-mem runs/s2d/best.pt --numbers` with s2d's other
   settings, 600 iterations, --own-to 0.8 --own-iters 300 --inject 0.05. Log runs/s2e/train.log in this worktree. 212 tests pass.
+
+## 2026-12-18 13:52 - s2e moved to the second machine (M1 Max), started from student.pt; local s2e queue cancelled
+- Machine: `charles@Noahs-MacBook-Pro.local` (Apple M1 Max 32-core GPU, 64 GB), everything in ~/drone-ai-remote/student (git archive of
+  this branch at dfe5674; code and the three checkpoints verified identical by md5). PID 18770 (python; caffeinate 18772 is its child).
+  Log ~/drone-ai-remote/student/runs/s2e/train.log; to be copied back into runs/s2e here when it ends.
+- Start point: s2d's best so far (iteration 150) is worse than student.pt on the two-gate course (43.8% vs ~57% for student.pt under the
+  same randomisation; s2d at 300: 39.5% two-gate, 3.9% long). So s2e starts from student.pt (`--arch count --graft checkpoints/student.pt`)
+  like s2d did, which also makes s2e vs s2d a clean comparison of numbered gates + counter (same start, same settings). The local after.sh
+  queue (PID 86072, s2e from s2d's best) was killed before it started.
+- Settings as s2d plus `--numbers --own-from 0 --own-to 0.8 --own-iters 300 --inject 0.05`, 1000 iterations, warm 100.
+- 28.5 s per iteration on the idle M1 Max (~1.6x slower than s2d on the shared M4 Max), ~25 GB (GPU 24.8 GB), 68% memory free there.
+  ETA ~22:15 AEDT. At iteration 20 the own counter was right on 91.8% of judged steps (few episodes use it yet), pass loss 0.041.
+- Machines are statistically but not bitwise equal (teacher_long 86.5% vs 86.7%), so the final s2e / s2d / student.pt comparison will be
+  run on one machine.

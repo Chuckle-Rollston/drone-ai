@@ -168,3 +168,25 @@ def test_cross_track_reward_hand_geometry():
     assert torch.equal(envs[0].sim.pos, envs[1].sim.pos)
     assert torch.allclose(out[0][2] - out[1][2], k * torch.relu(dist - 1.0), atol=1e-5)
     assert (dist > 1.5).all()
+
+
+def test_mid_start_on_route():
+    """mid_start = 1: every reset starts on the route of a leg after the first, which on this straight empty course is the
+    x axis between gates, flying along +x at a speed from mid_speed, with the gates before counted as passed."""
+    st = TrackState(gate_pos=torch.tensor([[[12.0, 0.0, 1.5], [26.0, 0.0, 2.5], [40.0, 0.0, 1.5]]]), gate_yaw=torch.zeros(1, 3),
+                    cyl_xy=torch.zeros(1, 6, 2), cyl_r=torch.full((1, 6), 0.3), cyl_h=torch.ones(1, 6), cyl_on=torch.zeros(1, 6, dtype=torch.bool),
+                    box_pos=torch.zeros(1, 3, 3), box_half=torch.ones(1, 3, 3), box_yaw=torch.zeros(1, 3), box_on=torch.zeros(1, 3, dtype=torch.bool),
+                    start_pos=torch.tensor([[0.0, 0.0, 1.5]]), start_yaw=torch.zeros(1), n_gates=torch.tensor([3]), gate_last=torch.tensor([[0.0, 0.0, 1.0]]))
+    env = RaceEnv(256, "cpu", EnvCfg(mid_start=1.0), TrackCfg(layout=st), seed=3)
+    env.fixed_difficulty = 0.0
+    env.reset_mask(torch.ones(256, dtype=torch.bool))
+    k = env.next_gate
+    assert ((k == 1) | (k == 2)).all() and (k == 1).any() and (k == 2).any()
+    x, y, z = env.sim.pos.unbind(1)
+    assert (y.abs() < 1e-5).all()
+    assert ((x >= torch.where(k == 1, 12.0, 26.0) + 0.05 * 14 - 1e-4) & (x <= torch.where(k == 1, 12.0, 26.0) + 0.6 * 14 + 1e-4)).all()
+    za, zb = torch.where(k == 1, 1.5, 2.5), torch.where(k == 1, 2.5, 1.5)
+    assert torch.allclose(z, za + (zb - za) * (x - torch.where(k == 1, 12.0, 26.0)) / 14, atol=1e-4)
+    v = env.sim.vel
+    sp = v[:, :2].norm(dim=1)
+    assert (v[:, 0] > 5.5).all() and (sp < 14.5).all()

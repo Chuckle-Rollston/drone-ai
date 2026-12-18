@@ -40,6 +40,11 @@ class EnvCfg:
                                    # route (dronerl/refpath.py) beyond xt_free. Not potential-based: it makes detours round gaps
                                    # cost something directly. 0 = off (the default, bit-identical to before)
     xt_free: float = 1.0           # m of free play either side of the route, room for the racing line
+    mid_start: float = 0.0         # long tracks, training: share of resets that start in flight on the reference route of a
+                                   # random leg after the first (with its gates before counted as passed), so that the policy
+                                   # experiences lines it would not explore by itself, such as between two obstacles. 0 = off
+    mid_frac: tuple = (0.05, 0.6)  # ... where along the leg's route
+    mid_speed: tuple = (6.0, 14.0) # ... and how fast, along the route
     cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
     view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
     # disturbances at randomize = 1
@@ -58,8 +63,8 @@ class RaceEnv:
         self.cfg = cfg or EnvCfg()
         self.sim = QuadSim(num_envs, device, params or QuadParams(), dt=self.cfg.dt, seed=seed)
         self.long = isinstance(course_cfg, TrackCfg)
-        if self.cfg.k_xt > 0:
-            assert self.long, "the cross-track reward needs a long track"
+        if self.cfg.k_xt > 0 or self.cfg.mid_start > 0:
+            assert self.long, "the cross-track reward and mid-course starts need a long track"
             course_cfg = dataclasses.replace(course_cfg, ref_path=True)
         self.course = (Track if self.long else Course)(num_envs, device, course_cfg or CourseCfg(), seed=seed + 1)
         self.ticks = 0
@@ -124,19 +129,51 @@ class RaceEnv:
         self.goal = self.course.goal()
         r = self._rand(n, 7) * 2 - 1
         amp = 0.3 + 0.7 * self.level
-        quat = quat_from_euler(r[:, 0] * 0.2 * amp, r[:, 1] * 0.2 * amp, st.start_yaw + r[:, 2] * 0.3 * amp)
-        self.sim.reset(mask, st.start_pos, r[:, 3:6] * 0.5 * amp[:, None], quat, randomize=self.level)
+        pos0, vel0, yaw0 = st.start_pos, r[:, 3:6] * 0.5 * amp[:, None], st.start_yaw
+        gate0 = torch.zeros_like(self.steps)
+        if self.cfg.mid_start > 0 and self.long and self.auto_reset:
+            pos0, vel0, yaw0, gate0 = self._mid_start(mask, pos0, vel0, yaw0)
+        quat = quat_from_euler(r[:, 0] * 0.2 * amp, r[:, 1] * 0.2 * amp, yaw0 + r[:, 2] * 0.3 * amp)
+        self.sim.reset(mask, pos0, vel0, quat, randomize=self.level)
         a0 = torch.zeros(n, 4, device=self.device)
         a0[:, 0] = self.sim.hover_action()
         self.hist = torch.where(mask[:, None, None], a0[:, None].expand(-1, HIST, -1), self.hist)
         zl = torch.zeros_like(self.steps)
         zf = torch.zeros_like(self.ret)
-        self.next_gate = torch.where(mask, zl, self.next_gate)
+        self.next_gate = torch.where(mask, gate0, self.next_gate)
         self.steps = torch.where(mask, zl, self.steps)
         self.since_g2 = torch.where(mask, zl, self.since_g2)
         self.lap = torch.where(mask, zf, self.lap)
         self.ret = torch.where(mask, zf, self.ret)
         self.top_speed = torch.where(mask, zf, self.top_speed)
+
+    def _mid_start(self, mask, pos0, vel0, yaw0):
+        """Replace the start of a share of the resets by a point on the reference route of leg k >= 1, flying along it."""
+        c, st, n = self.cfg, self.course.state, self.n
+        u = self._rand(n, 4)
+        ar = torch.arange(n, device=self.device)
+        mid = (u[:, 0] < c.mid_start) & (self.goal >= 2)
+        k = torch.minimum(1 + (u[:, 1] * (self.goal - 1).float()).long(), self.goal - 1)
+        ref = self.course.ref[ar, k]                                            # (N,K,2)
+        seg = ref[:, 1:] - ref[:, :-1]
+        sl = seg.norm(dim=-1)
+        cum = sl.cumsum(1)
+        L = cum[:, -1].clamp(min=1e-3)
+        f = c.mid_frac[0] + (c.mid_frac[1] - c.mid_frac[0]) * u[:, 2]
+        s = f * L
+        j = (cum < s[:, None]).sum(1).clamp(max=seg.shape[1] - 1)
+        lj = sl[ar, j].clamp(min=1e-6)
+        t = ((s - (cum[ar, j] - sl[ar, j])) / lj).clamp(0, 1)
+        dirn = seg[ar, j] / lj[:, None]
+        xy = ref[ar, j] + t[:, None] * seg[ar, j]
+        zb = st.gate_pos[ar, k, 2]
+        za = torch.where(k > 0, st.gate_pos[ar, (k - 1).clamp(min=0), 2], st.start_pos[:, 2])
+        z = za + (zb - za) * f
+        speed = c.mid_speed[0] + (c.mid_speed[1] - c.mid_speed[0]) * u[:, 3]
+        vel = torch.cat((dirn * speed[:, None], ((zb - za) / L * speed)[:, None]), 1)
+        m = mid[:, None]
+        return (torch.where(m, torch.cat((xy, z[:, None]), 1), pos0), torch.where(m, vel + vel0, vel0),
+                torch.where(mid, torch.atan2(dirn[:, 1], dirn[:, 0]), yaw0), torch.where(mid, k, torch.zeros_like(k)))
 
     def _targets(self):
         """Centres (N,G+2,3) and yaws (N,G+2): the gates in order, then two virtual points straight beyond the last one."""

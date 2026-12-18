@@ -263,3 +263,10 @@
   evaluate() applies them. `--reset-std` in train.py raises the action std after loading.
 - Planned l1g: resume runs/l1g/graft.pt (6 points, 2.5 m), l1f's settings plus `route_obs=6 route_step=2.5 --reset-std 0.3`,
   lr decay from 300, 1000 iterations.
+
+## 2026-12-18 13:42 - l1f stopped at iteration ~205, l1g started (route as input)
+- l1f iteration 200: eval 64.2% (falling: 73.5% at 100), gap test 2 m 0.0% through, cylinder crashes 11%. Random hard courses
+  (256, seed 11): through 0.7%, flown/shortest 1.116, success 63%. Stopped early, before the iteration-300 rule: success was
+  falling 10 points per 100 iterations with no sign of gap use, so the last 100 iterations were not worth 20 minutes.
+- Started l1g 13:42 (PID 98626): resume runs/l1g/graft.pt (teacher_long + 6 route points every 2.5 m, zero-init), l1f's settings
+  plus `route_obs=6 route_step=2.5 --reset-std 0.3`, lr decay from 300, 1000 iterations. ~6 s/iteration now that l1b has ended; ETA ~15:30.

@@ -206,3 +206,24 @@
   --long-teacher checkpoints/teacher_long.pt --window --envs 1024 --horizon 100 --chunks 16 --epochs 1 --iters 1500 --lr 2.5e-4 --warm 100
   --eval-every 150 --eval-episodes 256 --fov 90 110 --tilt 42 48 --cam-noise 2 1 --phys latency_walk=0.004 latency_jitter=0.002 tw_range=4,8`.
   ~18 s per iteration while two PPO runs share the GPU, ~24 GB (driver 22.8 GB), ETA about 20:00. 205 tests pass.
+
+## 2026-12-18 12:35 - numbered gates and a gate counter for the student (owner request); s2e queued after s2d
+- Renderer: `CourseCfg.numbers` (also on TrackCfg) puts the gate's number (1-99, seven-segment bars) on a sign above it, and colours
+  the gate rainbow by (number-1) % 7, so neighbours differ in colour beyond the range where digits can be read. Off by default
+  (all earlier render tests unchanged). Windowed long-course frames pass each gate's own number (test fails without it).
+- Legibility at 96 px, 100 deg FOV (media/numbered_gates/legibility/sheet_x4.png, rows 2, 3, 5, 7, 10, 20 m; gates 3, 7, 12, 24):
+  2-5 m clearly readable; 7 m single digits readable, two digits marginal; 10 m not readable (blobs); 20 m colour only.
+  So digits help near a gate (about 7 m, ~0.3 s at race speed) and colour carries the identity further out.
+- CountStudent: MemStudent + explicit counter k (embedding of k, "last gate" and "finished" flags) given to the GRU as a rule.
+  Pass head (BCE: a pass event in the last 0.1 s) and read head (which gate is the target, 25 classes). GateCounter at run time:
+  k += 1 when the pass head fires, then 0.25 s refractory; correction: if the read head names k+1 or k-1 with p > 0.9 for 10 steps
+  in a row, k is set to it. Inference cost, CPU 1 thread batch 1, per 10 ms step: 0.52 ms vs MemStudent 0.46 ms (same session).
+- distill.py --arch count: scheduled sampling of the counter (share of episodes flown on the student's own counter rises 0 -> 0.8
+  over 300 iterations), 5% of episodes get a one-gate counter error at 0.5-5 s, labels from the true count. compare_students.py
+  reports counter accuracy, injection recovery, and true-counter / no-correction / no-numbers cases.
+- Rendering cost: numbered long-course frames ~295 ms per 512 envs (windowed, compiled, GPU shared) vs 131 ms without numbers.
+- Context: the old student under s2d's randomisation (500 two-gate episodes, seed 11): nominal 79.2%, FOV 90-110 + tilt 42-48 58.8%,
+  T/W 4-8 + latency walk 71.2%, all together 56.6%. s2d's training figures (two-gate ~32% at iteration 130, on its own control and the
+  training mix) are below that so far.
+- s2e queued: `scripts/after.sh 81630 ... distill.py --name s2e --arch count --init-mem runs/s2d/best.pt --numbers` with s2d's other
+  settings, 600 iterations, --own-to 0.8 --own-iters 300 --inject 0.05. Log runs/s2e/train.log in this worktree. 212 tests pass.

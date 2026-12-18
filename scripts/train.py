@@ -84,7 +84,7 @@ ppo.obs, ppo.priv = env.observe()
 
 def save(path, **kw):
     torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty,
-                    env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), phys=vars(qp), **kw), path + ".tmp")
+                    env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), track_cfg={k: v for k, v in vars(ccfg).items() if k != "layout"} if ccfg else None, phys=vars(qp), **kw), path + ".tmp")
     os.replace(path + ".tmp", path)
 
 

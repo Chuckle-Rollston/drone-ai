@@ -33,4 +33,6 @@ def env_overrides(ck):
     out = {k: e[k] for k in ("route_obs", "route_step")} if e.get("route_obs", 0) > 0 else {}
     if e.get("obst_obs", True) is False:
         out["obst_obs"] = False
+    if out and "ref_inflate" in (ck.get("track_cfg") or {}):
+        out["ref_inflate"] = ck["track_cfg"]["ref_inflate"]       # a TrackCfg field: evaluate() applies it to the course
     return out

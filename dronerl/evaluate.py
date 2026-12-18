@@ -13,7 +13,10 @@ def evaluate(policy, episodes=100, difficulty=1.0, device="mps", seed=12345, env
         from .env import EnvCfg
         from .track import TrackCfg
         assert isinstance(course_cfg, TrackCfg), "this policy observes the reference route, which exists on long tracks only"
-        env_cfg = dataclasses.replace(env_cfg or EnvCfg(), **policy.env_overrides)
+        ov = dict(policy.env_overrides)
+        if "ref_inflate" in ov:
+            course_cfg = dataclasses.replace(course_cfg, ref_inflate=ov.pop("ref_inflate"))
+        env_cfg = dataclasses.replace(env_cfg or EnvCfg(), **ov)
     env = RaceEnv(episodes, device, env_cfg, course_cfg, params, seed=seed, auto_reset=False)
     env.fixed_difficulty = difficulty
     env.reset_mask(torch.ones(episodes, dtype=torch.bool, device=env.device))

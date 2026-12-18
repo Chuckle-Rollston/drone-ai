@@ -194,3 +194,32 @@
   ~60-100k steps/s while shared. Control l1c (same, old pooled encoder, resume teacher_long.pt) chained after it with after.sh (PID 81000).
 - Checkpoint selection for these runs: `--lap-weight 0.1` (twice the old 0.05).
 - Mistake: first fold launch failed on zsh word splitting of $PHYS; relaunched under bash.
+
+## 2026-12-18 12:05 - gaps: diagnosis, obstacle-aware reference path, l1d started (worktree agent-a59baf81121dc9d1a)
+- Owner's request: the drone goes round pairs of poles instead of between them (media/3plus_gates/24_gates_hard.mp4); make it take the shortest path.
+- Reproduced the video flight (teacher_long.pt, seed 12345, 100 courses of 24 gates hard): 59% success, median episode 17, lap 21.82 s, as in the README.
+- **Diagnosis (teacher_long.pt):**
+  - Training layouts are full of gaps: at difficulty 1, 31% of legs have two obstacles flanking the straight line with the line itself
+    clear (median gap 2.5 m, 10-90% 1.6-3.9 m); 55% of legs have the line blocked. So "gaps never occur in training" is false.
+  - In those training-distribution gaps (1024 random hard courses, seed 11, 4309 pairs reached) it flies between the two obstacles
+    0.0% (gaps < 2 m), 0.2-0.3% (2-6 m) and 1.4% (> 6 m). It is a categorical habit: go round the whole cluster.
+  - Gap test, obstacles hidden from the policy (it believes the course is empty): it flies through 81-98% of pairs and the lap drops
+    from 4.5-4.9 s to 3.5-3.6 s, but crashes into cylinders on 50-97% of courses, because its unaware racing line passes 0.3-0.9 m off
+    the gap centre. With the gap visible its own lines scatter only ~0.3 m, so a 2-3 m gap is a small risk; by the reward's own
+    numbers (detour ~0.24 s = ~3.5 reward; crash ~100) threading pays above ~3.5% crash risk per gap, which only the 1.2 m gaps approach.
+  - The classifier in gap_test agrees with plotted flights (no bug).
+  - Conclusion: a learned local optimum, not missing data or a detection bug. Progress toward the gate is potential-based, so a detour
+    costs only time; PPO with std ~0.1-0.2 never samples a line through a gap, so the critic never learns it is safe.
+    (Whether the pooled obstacle encoder can represent a gap is not tested separately; l1b's relational encoder has not changed it so far.)
+- New `dronerl/refpath.py`: shortest route in plan view through every gate opening, around obstacles inflated by 0.27 m
+  (visibility graph over circumscribed polygons, DP over portal points). Tests against closed-form tangents, a grid search and brute force.
+  On random hard courses the reference is only 0.1% longer than the straight gate-to-gate line (the gaps are wide enough).
+  24-gate video course: reference 323 m; flown ~374 m (whole flight); teacher_long's median distance from the reference on random
+  hard courses is 1.8 m (90th percentile 3.7 m).
+- New reward term `k_xt` (default 0 = unchanged): cost per step per metre beyond `xt_free` from the reference route of the current leg.
+  Not potential-based, so a detour round a gap costs reward directly. Track keeps the route per layout (computed when the bank is
+  renewed, ~14 s per 16k layouts).
+- Killed the l1c queue (after.sh PID 81000; l1c had not started) to give the owner's request the slot, as agreed.
+- Started l1d 12:00 (PID 86337) alongside p1, l1b and s2d: resume teacher_long.pt, `--long --iters 1000 --obst-enc --start-difficulty 1.0
+  --up 0.6 --critic-warmup 20 --lr-decay-from 300 --final-std 0.1 --retry 0.5 --lap-weight 0.1 --gap-eval 256 --max-rss-gb 20
+  --track gap_share=0.15 --set gamma=0.998 r_crash=30 k_view=0.15 k_xt=0.03 xt_free=1.0`. Default physics (as teacher_long). ~7.5 s/iteration, ETA ~14:10.

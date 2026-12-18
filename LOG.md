@@ -270,3 +270,17 @@
   falling 10 points per 100 iterations with no sign of gap use, so the last 100 iterations were not worth 20 minutes.
 - Started l1g 13:42 (PID 98626): resume runs/l1g/graft.pt (teacher_long + 6 route points every 2.5 m, zero-init), l1f's settings
   plus `route_obs=6 route_step=2.5 --reset-std 0.3`, lr decay from 300, 1000 iterations. ~6 s/iteration now that l1b has ended; ETA ~15:30.
+
+## 2026-12-18 14:05 - the "go round" habit is an attraction to obstacles; l1h started (route tracker, obstacles hidden from the actor)
+- l1g iteration 100 (route input): eval 56.2% (std 0.3 phase), gap test 2 m 0.0% through. Kept running.
+- teacher_long with the next leg's obstacles revealed late (only once the next gate is within D m): D = 4 m still goes round
+  (0.4-2.7% through); D = 2 m goes through 35-81% but crashes into the poles on 72-77% of courses: it still tries to go round.
+- Gap test at wide gaps, teacher_long (512 each, seed 11): 5 m 0.0% through (3.97 m off centre), 7 m 0.6%, 10 m 22% with
+  53% cylinder crashes. Plotted: with poles 5 m to either side of its line, it flies TO a pole and loops round its outside.
+  So the habit is not gap avoidance at all but a reflex to pass every obstacle on its far side, even one well off the line.
+  Fine-tuning the same network against it (l1d-l1g) has not moved it.
+- l1h (14:04, PID 99662, alongside l1g in the slot l1b freed): the coordinator's planner + tracker split taken one step further.
+  The actor gets the route points and NO obstacle features (`obst_obs=0`; the critic still sees them). Its obstacle avoidance
+  is then the planner's route, and the network only has to follow it, which needs no jump over a valley: drifting off the
+  route into a pole is punished gradually. Resume runs/l1h/graft.pt (= l1g's graft of teacher_long), 800 iterations,
+  mid_start 0.2, otherwise as l1g without --reset-std.

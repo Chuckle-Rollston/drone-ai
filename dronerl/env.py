@@ -43,7 +43,8 @@ class EnvCfg:
     push_dw: float = 3.0           # rad/s
 
 
-STAT_NAMES = ["episodes", "success", "gate1", "gate2", "crash", "miss", "timeout", "lap_sum", "ret_sum", "len_sum", "top_speed_sum", "hard_episodes", "hard_success", "passed_sum", "goal_sum"]
+STAT_NAMES = ["episodes", "success", "gate1", "gate2", "crash", "miss", "timeout", "lap_sum", "ret_sum", "len_sum", "top_speed_sum", "hard_episodes", "hard_success", "passed_sum", "goal_sum",
+              "demo_episodes", "demo_success"]
 HIST = 4  # previous actions in the observation, covers the actuation latency
 
 
@@ -63,6 +64,9 @@ class RaceEnv:
         self.crash_scale = 1.0         # scales crash and smoothness costs, set by set_curriculum
         self.retry_prob = 0.0          # chance that a failed layout is flown again (training only)
         self.retry = torch.zeros(n, dtype=torch.bool, device=d)
+        self.demo = None               # DemoStarts (demostarts.py): training resets into recorded states, long tracks only
+        self.demo_prob = 0.0           # ... with this probability per reset
+        self.from_demo = torch.zeros(n, dtype=torch.bool, device=d)    # episodes that began in a recorded state (not in the stats)
         self.fixed_difficulty = None   # evaluation: every env at this level
         self.next_gate = torch.zeros(n, dtype=torch.long, device=d)
         self.goal = self.course.goal()
@@ -129,6 +133,26 @@ class RaceEnv:
         self.lap = torch.where(mask, zf, self.lap)
         self.ret = torch.where(mask, zf, self.ret)
         self.top_speed = torch.where(mask, zf, self.top_speed)
+        use = torch.zeros_like(mask)
+        if self.demo is not None and self.demo_prob > 0:
+            use = mask & ~again & (self._rand(n) < self.demo_prob)
+            self._demo_reset(use)
+        self.from_demo = torch.where(mask, use, self.from_demo)
+
+    def _demo_reset(self, use):
+        """Envs where use is True continue a recorded flight: its course, and the state of a sample drawn by self.demo."""
+        d, st = self.demo, self.course.state
+        i = d.sample(self.n, self.gen)
+        f = d.flight[i]
+        for k, v in vars(d.layout).items():
+            o = getattr(st, k)
+            setattr(st, k, torch.where(use.view(-1, *([1] * (o.dim() - 1))), v[f], o))
+        self.goal = self.course.goal()
+        self.sim.set_state(use, d.state[i], keys=self.sim.DYNAMIC)
+        self.hist = torch.where(use[:, None, None], d.hist[i], self.hist)
+        self.next_gate = torch.where(use, d.next_gate[i], self.next_gate)
+        self.steps = torch.where(use, d.steps[i], self.steps)
+        self.since_g2 = torch.where(use, d.since[i], self.since_g2)
 
     def _targets(self):
         """Centres (N,G+2,3) and yaws (N,G+2): the gates in order, then two virtual points straight beyond the last one."""
@@ -232,13 +256,14 @@ class RaceEnv:
         self.ret = self.ret + rew
         self.top_speed = torch.maximum(self.top_speed, s.vel.norm(dim=1))
         done = fail | success | timeout
-        f = done.float()
+        f = (done & ~self.from_demo).float()         # flights that began in a recorded state are counted apart
         hard = f * (self.level >= self.max_difficulty - 1e-4) * ~self.retry    # the curriculum is judged on its hardest level only
         self.stats = self.stats + torch.stack([
-            f.sum(), success.float().sum(), (f * (self.next_gate >= 1)).sum(), (f * (self.next_gate >= self.goal)).sum(),
-            crashed.float().sum(), (missed & ~crashed).float().sum(), timeout.float().sum(),
-            (success.float() * self.lap).sum(), (f * self.ret).sum(), (f * self.steps).sum(), (f * self.top_speed).sum(),
-            hard.sum(), (hard * success).sum(), (f * self.next_gate).sum(), (f * self.goal).sum()])
+            f.sum(), (f * success).sum(), (f * (self.next_gate >= 1)).sum(), (f * (self.next_gate >= self.goal)).sum(),
+            (f * crashed).sum(), (f * (missed & ~crashed)).sum(), (f * timeout).sum(),
+            (f * success * self.lap).sum(), (f * self.ret).sum(), (f * self.steps).sum(), (f * self.top_speed).sum(),
+            hard.sum(), (hard * success).sum(), (f * self.next_gate).sum(), (f * self.goal).sum(),
+            (done & self.from_demo).float().sum(), (success & self.from_demo).float().sum()])
         info = dict(success=success, crashed=crashed, missed=missed & ~crashed, timeout=timeout, passed=passed,
                     lap=self.lap, gates=self.next_gate, goal=self.goal, reason=out["reason"], steps=self.steps, top_speed=self.top_speed)
         if self.auto_reset:
@@ -259,4 +284,5 @@ class RaceEnv:
                     hard_episodes=v["hard_episodes"], hard_success=v["hard_success"] / max(v["hard_episodes"], 1),
                     gates=v["passed_sum"] / e, gate_share=v["passed_sum"] / max(v["goal_sum"], 1),
                     # chance of getting through one more gate: gates passed / gates attempted (the recovery counts as part of the last)
-                    per_gate=v["passed_sum"] / max(v["passed_sum"] + v["crash"] + v["miss"] + v["timeout"], 1))
+                    per_gate=v["passed_sum"] / max(v["passed_sum"] + v["crash"] + v["miss"] + v["timeout"], 1),
+                    demo_episodes=v["demo_episodes"], demo_success=v["demo_success"] / max(v["demo_episodes"], 1))

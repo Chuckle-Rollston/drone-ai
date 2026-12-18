@@ -116,6 +116,10 @@ class PPO:
     def __init__(self, env, net, cfg):
         self.env, self.net, self.cfg, self.lr = env, net, cfg, cfg.lr
         self.critic_only = False    # True while the critic catches up with a cloned policy
+        # Behaviour-cloning regulariser (DAPG-like, Rajeswaran et al. 2018): bc_coef * |mean action - recorded action|^2 on recorded
+        # observations bc_obs (M,obs_dim), bc_act (M,4), bc_batch of them per minibatch. The trainer anneals bc_coef to 0.
+        self.bc_obs = self.bc_act = None
+        self.bc_coef, self.bc_batch = 0.0, 4096
         self.opt = torch.optim.Adam(net.parameters(), lr=cfg.lr, eps=1e-5)
         self.obs, self.priv = env.observe()
 
@@ -153,6 +157,7 @@ class PPO:
         mb = N // c.minibatches
         old_std = net.log_std.detach().clone()
         agg = torch.zeros(4, device=adv.device)
+        bcs = torch.zeros((), device=adv.device)
         for _ in range(c.epochs):
             perm = torch.randperm(N, device=adv.device)
             kls = torch.zeros((), device=adv.device)
@@ -169,6 +174,11 @@ class PPO:
                 ent = ls.sum()
                 bound = (mu.abs() - 1.0).clamp(min=0).square().sum(-1).mean()
                 loss = c.vf_coef * vl if self.critic_only else pl + c.vf_coef * vl - c.ent_coef * ent + c.bound_coef * bound
+                if self.bc_coef > 0 and self.bc_obs is not None and not self.critic_only:
+                    k = torch.randint(len(self.bc_obs), (self.bc_batch,), device=self.bc_obs.device)
+                    bc = (net.act_mean(self.bc_obs[k]) - self.bc_act[k]).square().sum(-1).mean()
+                    loss = loss + self.bc_coef * bc
+                    bcs += bc.detach() / (c.epochs * c.minibatches)
                 self.opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(net.parameters(), c.max_grad)
@@ -190,4 +200,7 @@ class PPO:
         net.obs_norm.update(D["obs"])
         net.priv_norm.update(D["priv"])
         p, v, k, b = agg.tolist()
-        return dict(pi_loss=p, v_loss=v, kl=k, bound=b, lr=self.lr, std=net.log_std.exp().mean().item())
+        out = dict(pi_loss=p, v_loss=v, kl=k, bound=b, lr=self.lr, std=net.log_std.exp().mean().item())
+        if self.bc_coef > 0 and self.bc_obs is not None:
+            out.update(bc_loss=bcs.item(), bc_coef=self.bc_coef)
+        return out

@@ -176,3 +176,9 @@
 
 ## 2026-12-18 10:45 - old videos kept
 - Owner's request: keep old mp4s to come back to. The first media/3plus_gates set (l1a iteration 200, commit d87be64), overwritten at 10:26, is restored to media/archive/3plus_gates_l1a_iter200/. From now on new media goes to new folders or file names; existing videos are never overwritten (rule added to AGENTS.md).
+
+## 2026-12-18 13:50 - second machine: M1 Pro over SSH
+- Owner's M1 Pro (16-core GPU, 16 GB, macOS 27.3), `charlesrollston@charless-MacBook-Pro.local`, key auth (this Mac's existing ed25519 key, added by the owner).
+- Set up in ~/drone-ai-remote/gap: `git archive` of branch worktree-agent-a59baf81121dc9d1a (d664825, no mp4/gif), uv and CPython 3.12.11 copied from this Mac, venv from requirements.txt (torch 2.15, MPS available). Nothing else on that machine was changed.
+- 211 tests pass there. teacher_long.pt, 512 long-course episodes, seed 11: M1 Pro 86.5% / Mac Studio 86.7%, identical lap times. Statistically equal, not bit-identical (different GPU generation; one chaotic episode). So pilots are only ever compared on the same machine, and each result notes its machine.
+- Use: video rendering and evaluations (the gap-video agent), to keep this Mac's GPU for training. The owner's 64 GB M1 Max is to follow.

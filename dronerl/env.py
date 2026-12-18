@@ -1,5 +1,6 @@
 """Vectorised gate racing environment (state-based observations, auto-reset). The course is the two-gate one, or a long
 track when course_cfg is a TrackCfg; both give observations of the same size and meaning."""
+import dataclasses
 from dataclasses import dataclass
 
 import torch
@@ -35,6 +36,10 @@ class EnvCfg:
     k_smooth: float = 0.015        # * |a_t - a_{t-1}|^2
     k_rate: float = 0.0002         # * |omega|^2
     k_view: float = 0.01           # penalty when the target leaves the camera axis (needed by the vision student)
+    k_xt: float = 0.0              # long tracks: cost per step and metre of plan-view distance from the obstacle-aware shortest
+                                   # route (dronerl/refpath.py) beyond xt_free. Not potential-based: it makes detours round gaps
+                                   # cost something directly. 0 = off (the default, bit-identical to before)
+    xt_free: float = 1.0           # m of free play either side of the route, room for the racing line
     cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
     view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
     # disturbances at randomize = 1
@@ -53,6 +58,9 @@ class RaceEnv:
         self.cfg = cfg or EnvCfg()
         self.sim = QuadSim(num_envs, device, params or QuadParams(), dt=self.cfg.dt, seed=seed)
         self.long = isinstance(course_cfg, TrackCfg)
+        if self.cfg.k_xt > 0:
+            assert self.long, "the cross-track reward needs a long track"
+            course_cfg = dataclasses.replace(course_cfg, ref_path=True)
         self.course = (Track if self.long else Course)(num_envs, device, course_cfg or CourseCfg(), seed=seed + 1)
         self.ticks = 0
         self.gen = torch.Generator(device=self.device)
@@ -216,6 +224,12 @@ class RaceEnv:
         self.next_gate = self.next_gate + passed.long()
         self.since_g2 = self.since_g2 + (self.next_gate == self.goal).long()
         fail = crashed | missed
+        xt = torch.zeros_like(progress)
+        if c.k_xt > 0:                             # distance from the reference route of the leg now being flown
+            from .refpath import polyline_dist
+            leg = torch.minimum(self.next_gate, self.goal - 1)
+            ref = self.course.ref[torch.arange(self.n, device=self.device), leg]
+            xt = torch.relu(polyline_dist(s.pos[:, :2], ref) - c.xt_free) * (self.next_gate < self.goal).float()
         success = (self.since_g2 >= c.finish_steps) & (speed < c.finish_speed) & (s.pos[:, 2] > c.finish_alt) & ~fail
         limit = self.goal * c.steps_per_gate + 500 if self.long else c.max_steps
         timeout = (self.steps >= limit) & ~fail & ~success
@@ -226,7 +240,7 @@ class RaceEnv:
         rew = (progress + c.r_gate * passed.float() + c.r_finish * success.float()
                - c.r_time - c.r_crash * self.crash_scale * fail.float()
                - c.k_smooth * self.crash_scale * (a - self.hist[:, 0]).square().sum(1)
-               - c.k_rate * s.omega.square().sum(1) - c.k_view * off_axis)
+               - c.k_rate * s.omega.square().sum(1) - c.k_view * off_axis - c.k_xt * xt)
         rew = torch.where(torch.isfinite(rew), rew, torch.full_like(rew, -c.r_crash))   # a diverged state counts as a crash
         self.hist = torch.cat([a[:, None], self.hist[:, :-1]], 1)
         self.ret = self.ret + rew

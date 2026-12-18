@@ -35,6 +35,10 @@ class TrackCfg(CourseCfg):
     window_box: int = 2
     marks: bool = False         # the renderer colours gates in rainbow order and adds symbols (render.gate_style)
     layout: object = None        # TrackState of ready-made courses (courses.load): flown in turn instead of random ones
+    ref_path: bool = False       # also keep the obstacle-aware shortest path of every course (dronerl/refpath.py) in Track.ref;
+                                 # RaceEnv switches it on when its cross-track reward k_xt is used
+    ref_inflate: float = 0.27    # obstacles grown by this for the reference path: drone radius 0.17 + 0.10 margin
+    ref_points: int = 24         # vertices kept per leg (longer polylines are thinned evenly, shorter ones padded)
     gap_share: float = 0.0       # gap curriculum: this share of random courses gets cylinder pairs with 1.2-3 m gaps on the
                                  # straight line of about half their legs (dronerl/gaps.py), at every difficulty
 
@@ -62,12 +66,27 @@ class Track(Course):
         self._hi = torch.tensor(cfg.bounds_hi, dtype=torch.float32, device=self.device)
         self._far = torch.tensor((cfg.far, 0.0, 0.0, cfg.far), device=self.device)
         self._sub_t = {}
-        self.bank = self.bank_level = self.pick_idx = None
+        self.bank = self.bank_level = self.pick_idx = self.bank_ref = None
         self.state: TrackState = self.sample(torch.zeros(num_envs, device=self.device))
+        self.ref = self._ref(self.state)     # (N,G,K,2) reference polyline of every leg, or None
 
     # ------------------------------------------------------------------ layout
     def build_bank(self, levels: torch.Tensor):
         self.bank, self.bank_level = self.sample(levels), levels
+        self.bank_ref = self._ref(self.bank)
+
+    def _ref(self, st):
+        """Per leg, the polyline of the shortest route around the obstacles (refpath.reference), as (N,G,ref_points,2)."""
+        if not self.cfg.ref_path:
+            return None
+        from .refpath import reference
+        path = reference(st, inflate=self.cfg.ref_inflate, drone_radius=self.cfg.drone_radius, gate_half=self.cfg.gate_half)["path"]
+        K, k = path.shape[2], self.cfg.ref_points
+        if K > k:
+            path = path[:, :, torch.linspace(0, K - 1, k, device=path.device).round().long()]
+        elif K < k:
+            path = torch.cat((path[:, :, :1].expand(-1, -1, k - K, -1), path), 2)
+        return path
 
     def pick(self) -> torch.Tensor:
         """Choose a bank layout per env for the next reset; returns their difficulties."""
@@ -77,12 +96,16 @@ class Track(Course):
     def reset(self, mask, difficulty):
         if self.pick_idx is not None:
             new = TrackState(**{k: v[self.pick_idx] for k, v in vars(self.bank).items()})
+            ref = self.bank_ref[self.pick_idx] if self.bank_ref is not None else None
             self.pick_idx = None
         else:
             new = self.sample(difficulty)
+            ref = self._ref(new)
         for k, v in vars(new).items():
             o = getattr(self.state, k)
             setattr(self.state, k, torch.where(mask.view(-1, *([1] * (v.dim() - 1))), v, o))
+        if ref is not None:
+            self.ref = torch.where(mask.view(-1, 1, 1, 1), ref, self.ref)
 
     def sample(self, difficulty, chunk=1024) -> TrackState:
         if self.cfg.layout:

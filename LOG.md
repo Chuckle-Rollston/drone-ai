@@ -182,3 +182,8 @@
 - Set up in ~/drone-ai-remote/gap: `git archive` of branch worktree-agent-a59baf81121dc9d1a (d664825, no mp4/gif), uv and CPython 3.12.11 copied from this Mac, venv from requirements.txt (torch 2.15, MPS available). Nothing else on that machine was changed.
 - 211 tests pass there. teacher_long.pt, 512 long-course episodes, seed 11: M1 Pro 86.5% / Mac Studio 86.7%, identical lap times. Statistically equal, not bit-identical (different GPU generation; one chaotic episode). So pilots are only ever compared on the same machine, and each result notes its machine.
 - Use: video rendering and evaluations (the gap-video agent), to keep this Mac's GPU for training. The owner's 64 GB M1 Max is to follow.
+
+## 2026-12-18 14:05 - third machine: M1 Max over SSH
+- Owner's M1 Max (32-core GPU, 64 GB, macOS 27.3), `charles@Noahs-MacBook-Pro.local`, key auth added by the owner. Possibly shared with another user: everything stays in ~/drone-ai-remote.
+- ~/drone-ai-remote/student = `git archive` of the student branch worktree-agent-a28e3b679957f2a59 (dfe5674, no mp4/gif), uv + CPython 3.12.11 copied from this Mac, venv from requirements.txt (torch 2.15, MPS). 212 tests pass. teacher_long 512 long eps seed 11: 86.5% (same as the M1 Pro; Mac Studio 86.7%).
+- Use: the numbered-gate counter student s2e, so it need not wait for s2d to finish here (~21:00). Handed to the student agent.

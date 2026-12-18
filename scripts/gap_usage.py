@@ -1,46 +1,91 @@
-"""On random training-distribution courses: when a gap flanks the straight line of a leg, does the policy fly through it?"""
-import sys, os, torch
-sys.path.insert(0, os.getcwd())
+"""Shortest-path report for a checkpoint on random long courses: success, time per gate, flown length against the obstacle-aware
+shortest route (dronerl/refpath.py), and how often it flies between two obstacles that flank the straight line of a leg.
+python scripts/gap_usage.py checkpoints/teacher_long.pt [--episodes 2000] [--seed 11] [--gates 0] [--json out.json]"""
+import argparse, json, math, os, sys
+
+import torch
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from dronerl.evaluate import evaluate
-from dronerl.policies import load_policy
-from dronerl.track import TrackCfg
 from dronerl.gaps import leg_ends
-pol = load_policy(sys.argv[1], "mps"); E = int(sys.argv[2]) if len(sys.argv) > 2 else 512
-r, tr, env, ok, lap = evaluate(pol, E, 1.0, "mps", 11, course_cfg=TrackCfg(), record=True)
-st = type(env.course.state)(**{k: v.cpu() for k, v in vars(env.course.state).items()})
-a, b, used = leg_ends(st); N, G = used.shape
-xy = torch.stack((st.box_pos[:, :, :2], st.cyl_xy[:, 0::2], st.cyl_xy[:, 1::2]), 2)
-R = torch.stack((st.box_half[..., :2].norm(dim=-1), st.cyl_r[:, 0::2], st.cyl_r[:, 1::2]), 2)
-on = torch.stack((st.box_on, st.cyl_on[:, 0::2], st.cyl_on[:, 1::2]), 2) & used[..., None]
-D = b - a; L = D.norm(dim=-1, keepdim=True); u = D / L; nrm = torch.stack((-u[..., 1], u[..., 0]), -1)
-rel = xy - a[:, :, None]; s = (rel * u[:, :, None]).sum(-1); y = (rel * nrm[:, :, None]).sum(-1)
-blocked = (on & (y.abs() < R + 0.17) & (s > 0) & (s < L)).any(-1)
-pos, live = tr["pos"][..., :2], tr["live"]
-def crosses(p, q, e):      # does flight e cross segment p-q (2,) ?
-    T = int(live[:, e].sum()); P = pos[:T + 1, e]
-    d = q - p; n = torch.tensor([-d[1], d[0]])
-    side = ((P - p) * n).sum(-1); t = ((P - p) * d).sum(-1) / d.square().sum()
-    ch = (side[:-1] * side[1:] < 0)
-    if not ch.any(): return None
-    w = side[:-1] / (side[:-1] - side[1:]); tc = t[:-1] + w * (t[1:] - t[:-1])
-    return tc[ch]
-rows = []
-for e in range(N):
-    for g in range(int(st.n_gates[e])):
-        if blocked[e, g]: continue
-        for i in range(3):
-            for j in range(i + 1, 3):
-                if not (on[e, g, i] and on[e, g, j] and y[e, g, i] * y[e, g, j] < 0): continue
-                if y[e, g, i].abs() > 3 + R[e, g, i] or y[e, g, j].abs() > 3 + R[e, g, j]: continue
-                t = y[e, g, i] / (y[e, g, i] - y[e, g, j]); sc = s[e, g, i] + t * (s[e, g, j] - s[e, g, i])
-                if not (0 < sc < L[e, g, 0]): continue
-                w = float((xy[e, g, i] - xy[e, g, j]).norm() - R[e, g, i] - R[e, g, j])
-                tc = crosses(xy[e, g, i], xy[e, g, j], e)
-                if tc is None: continue           # never reached
-                through = bool(((tc > 0) & (tc < 1)).any())
-                rows.append((w, through))
-w = torch.tensor([r_[0] for r_ in rows]); t = torch.tensor([r_[1] for r_ in rows]).float()
-print("success", r["success_rate"], "gap pairs reached", len(rows))
-for lo, hi in ((0, 1.5), (1.5, 2), (2, 3), (3, 4), (4, 6), (6, 99)):
-    m = (w >= lo) & (w < hi)
-    if m.any(): print(f"width {lo}-{hi} m: {int(m.sum())} pairs, through {t[m].mean():.3f}")
+from dronerl.policies import load_policy
+from dronerl.refpath import flown_length, reference
+from dronerl.track import TrackCfg
+
+WIDTHS = ((0, 1.5), (1.5, 2), (2, 3), (3, 4), (4, 6), (6, 99))
+
+
+def flanking_pairs(st):
+    """Per leg, pairs of obstacles (box k, cylinders 2k, 2k+1) on opposite sides of the clear straight line, each within
+    3 m of it, whose centre-to-centre segment crosses the line inside the leg. Yields (env, leg, centre i, centre j, width)."""
+    a, b, used = leg_ends(st)
+    xy = torch.stack((st.box_pos[:, :, :2], st.cyl_xy[:, 0::2], st.cyl_xy[:, 1::2]), 2)
+    R = torch.stack((st.box_half[..., :2].norm(dim=-1), st.cyl_r[:, 0::2], st.cyl_r[:, 1::2]), 2)
+    on = torch.stack((st.box_on, st.cyl_on[:, 0::2], st.cyl_on[:, 1::2]), 2) & used[..., None]
+    D = b - a
+    L = D.norm(dim=-1, keepdim=True)
+    u = D / L
+    nrm = torch.stack((-u[..., 1], u[..., 0]), -1)
+    rel = xy - a[:, :, None]
+    s, y = (rel * u[:, :, None]).sum(-1), (rel * nrm[:, :, None]).sum(-1)
+    blocked = (on & (y.abs() < R + 0.17) & (s > 0) & (s < L)).any(-1)
+    for i in range(3):
+        for j in range(i + 1, 3):
+            t = y[..., i] / (y[..., i] - y[..., j])
+            sc = s[..., i] + t * (s[..., j] - s[..., i])
+            ok = (on[..., i] & on[..., j] & (y[..., i] * y[..., j] < 0) & ~blocked & (sc > 0) & (sc < L[..., 0])
+                  & (y[..., i].abs() < 3 + R[..., i]) & (y[..., j].abs() < 3 + R[..., j]))
+            w = (xy[..., i, :] - xy[..., j, :]).norm(dim=-1) - R[..., i] - R[..., j]
+            for e, g in zip(*torch.where(ok)):
+                yield int(e), int(g), xy[e, g, i], xy[e, g, j], float(w[e, g])
+
+
+def crossing(P, p, q):
+    """Where the flight P (T,2) first crosses the line through p and q, as a fraction along p->q; None if it never does."""
+    d = q - p
+    side = (P - p) @ torch.stack((-d[1], d[0]))
+    t = ((P - p) @ d) / d.square().sum()
+    ch = torch.where(side[:-1] * side[1:] < 0)[0]
+    if not len(ch):
+        return None
+    k = ch[0]
+    w = side[k] / (side[k] - side[k + 1])
+    return float(t[k] + w * (t[k + 1] - t[k]))
+
+
+def report(policy, episodes, seed, gates=0, device="mps", portal=5):
+    r, tr, env, ok, lap = evaluate(policy, episodes, 1.0, device, seed, course_cfg=TrackCfg(fixed_gates=gates), record=True)
+    st = type(env.course.state)(**{k: v.cpu() for k, v in vars(env.course.state).items()})
+    ref = reference(st, portal=portal, reach=1)
+    flown = flown_length(tr["pos"], tr["live"], tr["gates_passed"], st.n_gates)
+    ratio = flown / ref["length"]
+    good = ok & torch.isfinite(ratio)
+    rows = []
+    for e, g, p, q, w in flanking_pairs(st):
+        T = int(tr["live"][:, e].sum())
+        c = crossing(tr["pos"][:T + 1, e, :2], p, q)
+        if c is not None:
+            rows.append((w, 0 < c < 1))
+    w = torch.tensor([x[0] for x in rows])
+    th = torch.tensor([x[1] for x in rows]).float()
+    by = {f"{lo}-{hi}": (int(((w >= lo) & (w < hi)).sum()), float(th[(w >= lo) & (w < hi)].mean()) if ((w >= lo) & (w < hi)).any() else None)
+          for lo, hi in WIDTHS}
+    return dict(episodes=episodes, seed=seed, gates=gates or "3-12", success=r["success_rate"], crash=r["crash_rate"], s_per_gate=r["s_per_gate"],
+                avg_lap_s=r["avg_lap_s"], flown_over_ref_median=float(ratio[good].median()), flown_over_ref_mean=float(ratio[good].mean()),
+                gap_pairs=len(rows), through=float(th.mean()) if len(rows) else None, through_by_width=by,
+                fail_reasons=r["fail_reasons"])
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("checkpoint")
+    p.add_argument("--episodes", type=int, default=2000)
+    p.add_argument("--seed", type=int, default=11)
+    p.add_argument("--gates", type=int, default=0, help="fixed number of gates (0: random 3-12)")
+    p.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    p.add_argument("--json", default=None)
+    a = p.parse_args()
+    out = report(load_policy(a.checkpoint, a.device), a.episodes, a.seed, a.gates, a.device)
+    print(json.dumps(out, indent=1))
+    if a.json:
+        json.dump(dict(checkpoint=a.checkpoint, **out), open(a.json, "w"), indent=1)

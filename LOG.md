@@ -173,3 +173,24 @@
 - Merged worktree-agent-a973c213831c2f7c8 (82504d8): courses from geometry in JSON files with a rule check and pictures (dronerl/courses.py, scripts/make_courses.py, media/courses/), and optional rainbow gates with symbols (`--marks`, off by default). Clean merge; 183 tests pass. teacher_long.pt on seed 11 still gives 87.8%, so nothing changed for existing courses.
 - teacher_long.pt on the seven themed courses (500 episodes each, seed 21, full randomisation; in brackets the half-trained l1a copy the course agent used): sprint 8 gates 93.2% (78), hairpins 14 gates 90.0% (26), zigzag 12 gates 85.6% (51), slalom 10 gates 82.4% (34), stairs 9 gates 78.8% (38), spiral 18 gates 76.6% (49), oval 14 gates 69.2% (51).
 - Not merged yet: the shortest-path reward (waiting for its comparison runs, ~15:00) and tilted/horizontal gates (worktree-agent-ae212113065ec7e23, built on the themed-course branch; its training run t1a is queued after the path runs).
+
+## 2026-12-18 11:15 - teacher network and physics randomisation (worktree agent-abf8d59ab7ad92b4f): gap baseline, l1b started
+- Physics (commit 48ca5ab, opt-in, defaults bit-identical): latency that moves during the flight (`latency_walk` 4 ms stationary std,
+  `latency_tau` 0.5 s, `latency_jitter` 2 ms per step, inside 10-30 ms, commands kept in order) and wide thrust-to-weight
+  (`tw_range=3,10`, log-uniform; rate gains and pack resistance follow the airframe; not an observation). `--phys` in train/evaluate.
+- Gap test (scripts/gap_test.py, courses in media/courses/gaps/): 6-gate courses, two cylinders flanking the straight line of each of
+  legs 2-6. teacher_long.pt, 2 x 2000 episodes (seeds 11, 12): **0.0% of pairs flown through, at every width (1.2, 1.5, 2, 3 m)**;
+  it always goes round (median 2.3-3.0 m off the gap centre). Lap 4.51 / 4.57 / 4.66 / 4.87 s against 3.66 s on the same courses
+  without obstacles, so wider pairs cost more. Odd side result: without obstacles it crashes 14% (gate frames), with them 3%.
+- teacher_long under the new randomisation: long courses seed 11/12 55.4 / 54.9% (nominal 87.8 / 86.0%); fixed 35 ms 85.3 / 84.5%,
+  50 ms 71.9%; two-gate course 36.6% (it has forgotten the two-gate task).
+- New relational encoder (dronerl/ppo.py RelationalEncoder, `--obst-enc rel`), gap curriculum (`--track gap_share=0.15`).
+  teacher_long's pooled encoders were swapped for the relational one with scripts/fold_encoder.py (fit to their outputs, relative
+  error 1.7%, mean action difference 0.02): runs/l1b_fold/folded.pt, 83.0% on long courses seed 11 against 87.8% for the original.
+  So the swap itself costs about 5 points that fine-tuning has to win back.
+- Started l1b 11:05 (PID 80856), alongside p1 and s2d: resume folded.pt, `--obst-enc rel --long --iters 1000 --start-difficulty 1.0
+  --up 0.6 --critic-warmup 20 --lr-decay-from 300 --final-std 0.1 --retry 0.5 --lap-weight 0.1 --gap-eval 256 --max-rss-gb 20
+  --track gap_share=0.15 --phys latency_walk=0.004 latency_jitter=0.002 tw_range=3,10 --set gamma=0.998 r_crash=30 k_view=0.15`.
+  ~60-100k steps/s while shared. Control l1c (same, old pooled encoder, resume teacher_long.pt) chained after it with after.sh (PID 81000).
+- Checkpoint selection for these runs: `--lap-weight 0.1` (twice the old 0.05).
+- Mistake: first fold launch failed on zsh word splitting of $PHYS; relaunched under bash.

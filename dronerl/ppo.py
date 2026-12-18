@@ -91,7 +91,7 @@ class RelationalEncoder(nn.Module):
 
     @torch.no_grad()
     def geometry(self, obs):
-        """Everything that depends on the observation only (no gradient): slot inputs (B*m, F+11), pair scalars (B,m,m,P),
+        """Everything that depends on the observation only (no gradient): slot inputs (B,m,F+11), pair scalars (B,m,m,P),
         additive attention mask (B,1,m), slot mask (B,m,1) and 1 / active slots (B,1)."""
         s, m, f = self.start, self.M, self.F
         B = obs.shape[0]
@@ -105,7 +105,7 @@ class RelationalEncoder(nn.Module):
         x, y = (cen * fwd[:, None]).sum(-1), (cen * lat[:, None]).sum(-1)                  # (B,m) metres
         rad = ob[..., 7:9].amax(-1)                                    # plan-view radius (box yaw unknown: upper bound)
         ctx = torch.cat([obs[:, 3:6], gate, up], 1)
-        tok_in = torch.cat([ob, (x / 10)[..., None], (y / 5)[..., None], ctx[:, None].expand(B, m, 9)], -1).reshape(B * m, -1)
+        tok_in = torch.cat([ob, (x / 10)[..., None], (y / 5)[..., None], ctx[:, None].expand(B, m, 9)], -1)
         dx, dy = x[:, None] - x[:, :, None], y[:, None] - y[:, :, None]       # (B,m,m): j - i
         dist = torch.sqrt(dx * dx + dy * dy + 1e-6)
         gap = dist - rad[:, None] - rad[:, :, None]
@@ -114,11 +114,12 @@ class RelationalEncoder(nn.Module):
         pf = torch.stack([dist / 5, gap / 2, yi / 5, yj / 5, between / 2, torch.relu(1.5 - gap)], -1)   # (B,m,m,P)
         return tok_in, pf, ((on - 1) * 1e4)[:, None], on[..., None], 1 / on.sum(1, keepdim=True).clamp(min=1)
 
-    def trunk(self, obs):
+    def trunk(self, obs, geo=None):
+        """geo: geometry(obs) if already computed (PPO computes it once per batch instead of once per minibatch and epoch)."""
         m, w = self.M, self.width
         B = obs.shape[0]
-        tok_in, pf, neg, on, inv = self.geometry(obs)
-        h = self.tok(tok_in)                                           # (B*m, w)
+        tok_in, pf, neg, on, inv = self.geometry(obs) if geo is None else geo
+        h = self.tok(tok_in.reshape(B * m, -1))                        # (B*m, w)
         # broadcast products and sums: matmuls with an inner or outer size this small are slow on MPS
         logit = (pf * self.pair_w).sum(-1) + ((h * self.score).sum(-1).view(B, 1, m) + neg)
         att = torch.softmax(logit, -1)                                 # (B,m,m); switched-off slots get no weight
@@ -171,9 +172,9 @@ class ActorCritic(nn.Module):
     def value(self, priv):
         return self._run(1, self.priv_norm(priv), priv).squeeze(-1)
 
-    def both(self, obs, priv):
+    def both(self, obs, priv, geo=None):
         """act_mean(obs) and value(priv) with the shared trunk computed once (priv begins with obs)."""
-        t = self.rel.trunk(obs) if self.rel is not None else None
+        t = self.rel.trunk(obs, geo) if self.rel is not None else None
         return self._run(0, self.obs_norm(obs), obs, t), self._run(1, self.priv_norm(priv), priv, t).squeeze(-1)
 
 
@@ -241,13 +242,16 @@ class PPO:
         N = adv.shape[0]
         mb = N // c.minibatches
         old_std = net.log_std.detach().clone()
+        geo = None
+        if net.rel is not None:   # observation-only part of the relational encoder: once, not per minibatch and epoch
+            geo = [torch.cat(x) for x in zip(*(net.rel.geometry(o) for o in D["obs"].split(65536)))]
         agg = torch.zeros(4, device=adv.device)
         for _ in range(c.epochs):
             perm = torch.randperm(N, device=adv.device)
             kls = torch.zeros((), device=adv.device)
             for i in range(c.minibatches):
                 j = perm[i * mb:(i + 1) * mb]
-                mu, v = net.both(D["obs"][j], D["priv"][j])
+                mu, v = net.both(D["obs"][j], D["priv"][j], None if geo is None else [x[j] for x in geo])
                 ls = net.log_std
                 ratio = (log_prob(D["act"][j], mu, ls) - D["logp"][j]).exp()
                 a = adv[j]

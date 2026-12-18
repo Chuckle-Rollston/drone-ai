@@ -207,7 +207,7 @@
   --eval-every 150 --eval-episodes 256 --fov 90 110 --tilt 42 48 --cam-noise 2 1 --phys latency_walk=0.004 latency_jitter=0.002 tw_range=4,8`.
   ~18 s per iteration while two PPO runs share the GPU, ~24 GB (driver 22.8 GB), ETA about 20:00. 205 tests pass.
 
-## 2026-12-18 12:35 - numbered gates and a gate counter for the student (owner request); s2e queued after s2d
+## 2026-12-18 12:00 - numbered gates and a gate counter for the student (owner request); s2e queued after s2d
 - Renderer: `CourseCfg.numbers` (also on TrackCfg) puts the gate's number (1-99, seven-segment bars) on a sign above it, and colours
   the gate rainbow by (number-1) % 7, so neighbours differ in colour beyond the range where digits can be read. Off by default
   (all earlier render tests unchanged). Windowed long-course frames pass each gate's own number (test fails without it).

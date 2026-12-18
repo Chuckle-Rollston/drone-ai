@@ -14,10 +14,16 @@ matched l1h (2 m gap test: 98-100% through, 5-10% success). This folder shows th
   so it is typical, not the best. Videos play at half speed; the GIF at real speed.
 - Run l1e (iteration 100) was checked too and stopped: 0.0% through on the 2 m test (training eval). No l1e videos were made.
 - Machines: everything in `teacher_long_before/`, `teacher_long_lined_up_ILLUSTRATION/` and `l1f_it100/` was evaluated and rendered
-  on the M4 Max (training machine); `l1f_it200/` and all `l1g_*`, `l1h_*` and `l1j_*` folders on the M1 Pro (`charless-MacBook-Pro.local`; code
-  at d664825 for l1f/l1g, 27aaf83 for l1h (adds `obst_obs`), 501df98 for l1j). The two give the same numbers to within noise, not bit-for-bit (teacher_long is in the table for both).
+  on the M4 Max (training machine); `l1f_it200/`, all `l1g_*`, `l1h_*`, `l1j_*`, `l1k_*`, `l1m_*` folders and `owner_rc_flight/` on the M1 Pro (`charless-MacBook-Pro.local`; code
+  at d664825 for l1f/l1g, 27aaf83 for l1h (adds `obst_obs`), 501df98 for l1j, 77b2873 for l1k, l1m and the owner's flight). The two give the same numbers to within noise, not bit-for-bit (teacher_long is in the table for both).
+- Later runs (filmed 16:10-17:30, after the owner's RC flights): l1k (strong behaviour cloning toward a scripted route
+  tracker) and l1m (training starts taken from the owner's 11 RC flights on course variant 0; stopped at ~165, so its last
+  checkpoint is iteration 100). `owner_rc_flight/` replays the owner's own flight for comparison.
 - In short: teacher_long, l1f and l1g go around (0-1.5% through). l1h really flies through the gaps (the top views show it), but
   nearly every flight then hits a pole, so its "through" clips are rare successes, labelled with how rare. See the typical-crash clips.
+  l1k (iteration 300) is the first to thread every gap AND finish: 100% through at 1.2 m and 2 m on all 8 variants with
+  82-98% success, taking almost the owner's line, but slowly (~12 m/s, laps 7.3 s against 4.7 s) and it finishes none of the
+  24-gate hard courses. l1m (iteration 100) never threads, on the owner's course or elsewhere.
 
 ## Through-rates
 
@@ -38,6 +44,18 @@ counting every pair of obstacles on opposite sides of a leg's straight line (mos
 | l1h iteration 200 (stopped run), M1 Pro | 49.6% (2.3%) | 60.0% (1.6%) | 77.7% (2.7%) | 94.4% (14.8%) | 20.4% of 269 (0.0%) |
 | l1h iteration 300 (stopped run), M1 Pro | 51.8% (2.3%) | 61.7% (3.1%) | 79.8% (3.5%) | 94.4% (16.4%) | 14.6% of 260 (0.0%) |
 | l1j iteration 100, M1 Pro | 0.2% (85.5%) | 0.2% (85.9%) | 1.0% (83.6%) | 1.9% (69.5%) | 6.2% of 471 (1.0%) |
+
+### Later runs: owner's course (variant 0) against the other seven variants
+
+128 flights per course variant (seed 21, normal start, difficulty 1). Variant 0 is the course the owner flew by RC; l1m was
+started from those flights, so a gap between the v0 and v1-7 columns would show overfitting. Success rate in brackets.
+The last column is the 24-gate hard course set of seed 12345 (100 flights) and what happened on episode 17, the course of
+media/3plus_gates/24_gates_hard.mp4.
+
+| Checkpoint | 2 m, v0 | 2 m, v1-7 | 1.2 m, v0 | 1.2 m, v1-7 | 24 gates, hard |
+|---|---|---|---|---|---|
+| l1k iteration 300, M1 Pro | 100.0% (98.4%) | 100.0% (98.1%) | 100.0% (84.4%) | 100.0% (81.6%) | 0.0% success; ep 17: hit cylinder after 5.80 s, 4 of 24 gates; 2 of 4 flanking pairs reached threaded |
+| l1m iteration 100 (stopped run), M1 Pro | 0.0% (88.3%) | 0.0% (86.3%) | 0.0% (89.1%) | 0.0% (94.6%) | not flown |
 
 ## Files
 
@@ -67,6 +85,13 @@ before the gate that comes before the pair.
 - [frames_checked.png](teacher_long_lined_up_ILLUSTRATION/frames_checked.png): frames at 0.10, 0.23 and 0.95 s: between the red and purple poles of the first pair, then outside the green pole of the next.
 - [teacher_long_gap2m_started_lined_up_ILLUSTRATION.mp4](teacher_long_lined_up_ILLUSTRATION/teacher_long_gap2m_started_lined_up_ILLUSTRATION.mp4): ILLUSTRATION ONLY. teacher_long dropped in at 12 m/s, lined up 20% of the way along the leg to gate 2, on the 2 m course: goes straight between the red and purple poles of the first pair (0.23 s), then round the outside of every later pair. Not a trained result.
 - [topview_normal_vs_lined_up_start.png](teacher_long_lined_up_ILLUSTRATION/topview_normal_vs_lined_up_start.png): top view: red = normal start (around every pair), yellow = lined-up start (through the first pair, around the rest).
+
+### owner_rc_flight/
+
+The owner's own RC flight `flights/gap_1.2_v0/20261218-150904_success.npz` (worktree agent-a5e3a593097417757), drawn from the recorded states exactly as flown (no re-simulation), with the FPV inset at the 30 deg tilt the owner flew with. Nominal quad, no wind (randomisation level 0). It is the median of the owner's 5 successes on this course (laps 7.42-9.93 s; the other 6 of the 11 flights crashed or left the arena). All 5 successes thread all 5 pairs. Rendered on the M1 Pro (code 77b2873).
+
+- [frames_checked.png](owner_rc_flight/frames_checked.png): frames at 3.38 s and 4.73 s: between the red and purple poles, then between the yellow and green poles.
+- [owner_rc_gap1.2m_v0_20261218-150904_through.mp4](owner_rc_flight/owner_rc_gap1.2m_v0_20261218-150904_through.mp4): 1.2 m gaps, course variant 0: 5 of 5 pairs threaded at 9-11 m/s, lap 9.00 s.
 
 ### l1f_it100/
 
@@ -138,6 +163,30 @@ l1j iteration 100 (copied 15:15; run still going, ETA ~17:00, not followed furth
 - [l1j_it100_gap2m_around.mp4](l1j_it100/l1j_it100_gap2m_around.mp4): 2 m gaps, typical flight (median success threads 0 of 5): around every pair, slowly.
 - [l1j_it100_gap2m_through2of5_bestcase.mp4](l1j_it100/l1j_it100_gap2m_through2of5_bestcase.mp4): best case, not typical (2 of 198 successes on this course thread 2 pairs, 10 thread 1): threads the pairs after gates 2 and 3 at about 11-12 m/s (6.0 s and 8.4 s in the video), around the other three.
 - [topview_gap2m_teacher_long_vs_l1j_it100.png](l1j_it100/topview_gap2m_teacher_long_vs_l1j_it100.png): top view, same 2 m course: red teacher_long, green l1j it100 typical flight.
+
+### l1k_it300/
+
+l1k iteration 300 (strong behaviour cloning toward the scripted route tracker; `runs/l1k/last.pt` copied 16:10). **Threads every gap it reaches: 100% through at 2 m and 1.2 m on all 8 course variants**, success 95-100% on 2 m and 75-95% on 1.2 m. But it flies at about 12 m/s (laps ~7.3 s against teacher_long's 4.7 s going round), and it fails the long courses: 0 of 100 successes on the 24-gate hard set. M1 Pro.
+
+- [frames_checked_24gates_ep17.png](l1k_it300/frames_checked_24gates_ep17.png): frames of the 24-gate clip at 4.55 s and at the end (5.78 s): the drone runs into the green pole.
+- [frames_checked_gap1.2m_v0.png](l1k_it300/frames_checked_gap1.2m_v0.png): frames of the 1.2 m clip at 2.75 and 5.08 s: between the yellow (left) and green (right) poles.
+- [frames_checked_gap2m_v0.png](l1k_it300/frames_checked_gap2m_v0.png): frames of the 2 m clip at 1.60, 3.87 and 6.15 s flight time: between the red and purple poles each time.
+- [l1k_it300_24gates_hard_seed12345_ep17_crash.mp4](l1k_it300/l1k_it300_24gates_hard_seed12345_ep17_crash.mp4): 24 gates hard, seed 12345 episode 17 (the course of the original 24_gates_hard.mp4): passes gates 1-4, threading 2 of the 4 flanking pairs it reaches, then hits a green pole just after gate 4 at 5.80 s. teacher_long finished this course in 21.82 s. l1k succeeds on 0 of the 100 courses of this set.
+- [l1k_it300_gap1.2m_v0_through.mp4](l1k_it300/l1k_it300_gap1.2m_v0_through.mp4): 1.2 m gaps, variant 0 (the owner's course): typical success (all 108 successes thread all 5), lap 7.30 s. 16% of flights on this course hit a pole.
+- [l1k_it300_gap2m_v0_through.mp4](l1k_it300/l1k_it300_gap2m_v0_through.mp4): 2 m gaps, course variant 0: typical success (126 of 126 successes thread all 5), 5 of 5 pairs, lap 7.26 s at ~12 m/s. Copied in by the coordinator; same file as rendered.
+- [topview_24gates_ep17_teacher_long_vs_l1k_it300.png](l1k_it300/topview_24gates_ep17_teacher_long_vs_l1k_it300.png): top view of the 24-gate course: red teacher_long (whole course), green l1k it300 (ends at the pole after gate 4).
+- [topview_gap1.2m_teacher_long_vs_l1k_it300_vs_owner.png](l1k_it300/topview_gap1.2m_teacher_long_vs_l1k_it300_vs_owner.png): top view, 1.2 m course variant 0: red teacher_long (round, 4.51 s), green l1k it300 (through, 7.30 s), yellow the owner's RC flight (through, 9.00 s). l1k and the owner take almost the same line.
+- [topview_gap2m_teacher_long_vs_l1k_it300.png](l1k_it300/topview_gap2m_teacher_long_vs_l1k_it300.png): top view, 2 m course variant 0: red teacher_long (round every pair, 4.70 s), green l1k it300 (straight through every pair, 7.26 s).
+
+### l1m_it100/
+
+l1m iteration 100 (training starts taken from the owner's RC flights; run stopped at ~165, so this is its last checkpoint; copied 16:10). **0.0% through on every variant at both widths, including the owner's course (variant 0)**, so there is no overfitting to see: it has not picked up threading at all. It still goes round, with success 73-95% and laps of ~4.3-4.6 s. M1 Pro.
+
+- [l1m_it100_gap1.2m_v0_around.mp4](l1m_it100/l1m_it100_gap1.2m_v0_around.mp4): 1.2 m gaps, variant 0 (the owner's course, the very course of the demo flights): typical success, 0 of 5, lap 4.26 s.
+- [l1m_it100_gap1.2m_v3_around.mp4](l1m_it100/l1m_it100_gap1.2m_v3_around.mp4): 1.2 m gaps, variant 3: typical success, 0 of 5, lap 4.25 s.
+- [l1m_it100_gap2m_v0_around.mp4](l1m_it100/l1m_it100_gap2m_v0_around.mp4): 2 m gaps, variant 0 (the owner's course): typical success, 0 of 5 pairs threaded, lap 4.50 s.
+- [l1m_it100_gap2m_v3_around.mp4](l1m_it100/l1m_it100_gap2m_v3_around.mp4): 2 m gaps, variant 3: typical success, 0 of 5, lap 4.40 s.
+- [topview_gap1.2m_v0_l1m_it100_vs_owner.png](l1m_it100/topview_gap1.2m_v0_l1m_it100_vs_owner.png): top view of the owner's course: green l1m it100 (round every pair), yellow the owner's flight (through every pair).
 
 ## Not done / how to continue
 

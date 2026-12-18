@@ -257,3 +257,54 @@ def test_policies_run_and_blank_ablation_differs():
     ck = Student().eval()
     e2 = evaluate(StudentPolicy(ck), 2, 0.0, "cpu", seed=1)
     assert e2["episodes"] == 2
+
+
+def test_window_render_equals_full_render_without_far_objects():
+    """Windowed long-course frames equal full frames of the same course with every object outside the window removed."""
+    import dataclasses
+    env = RaceEnv(6, "cpu", course_cfg=TrackCfg(fixed_gates=8), seed=5)
+    env.max_difficulty = 1.0
+    env.fixed_difficulty = 1.0
+    env.reset_mask(torch.ones(6, dtype=torch.bool))
+    env.next_gate = torch.tensor([0, 1, 3, 5, 7, 8])
+    st = env.course.state
+    cur = torch.minimum(env.next_gate, st.n_gates - 1)
+    # camera 6 m before the next gate, looking at it
+    gp, gy = st.gate_pos[torch.arange(6), cur], st.gate_yaw[torch.arange(6), cur]
+    env.sim.pos = gp - 6 * torch.stack([gy.cos(), gy.sin(), torch.zeros(6)], 1)
+    from dronerl.mathutils import quat_from_euler
+    env.sim.quat = quat_from_euler(torch.zeros(6), torch.full((6,), 0.4), gy)
+    win = Sensors(env, seed=3, supersample=1, window=True)
+    full = Sensors(env, seed=3, supersample=1)
+    G = st.gate_yaw.shape[1]
+    keep_g = torch.zeros(6, G, dtype=torch.bool)
+    keep_c = torch.zeros(6, 2 * G, dtype=torch.bool)
+    for i in range(6):
+        c = int(cur[i])
+        for g in range(max(c - 1, 0), min(c + 2, G - 1) + 1):
+            keep_g[i, g] = True
+        for j in range(max(2 * (c - 1), 0), min(2 * c + 5, 2 * G - 1) + 1):
+            keep_c[i, j] = True
+    ref = dataclasses.replace(st, gate_pos=torch.where(keep_g[..., None], st.gate_pos, st.gate_pos - torch.tensor([0, 0, 500.0])),
+                              cyl_on=st.cyl_on & keep_c, box_on=st.box_on & keep_g)
+    from dronerl.render import fpv_camera_pose
+    p, q = fpv_camera_pose(env.sim.pos, env.sim.quat, env.cfg.cam_uptilt_deg, offset=(0.05, 0.0, 0.03))
+    expect = full.r.render(ref, p, q)[0]
+    got = win._shoot()
+    assert (got != expect).any(-1).float().mean() < 1e-3
+
+
+def test_unroll_equals_step_by_step_core():
+    torch.manual_seed(4)
+    net = MemStudent()
+    T, B, K = 7, 3, len(MEM_AGES)
+    feat, vec, mem = torch.randn(T, B, 256), torch.randn(T, B, 12), torch.randn(T, B, K, 256)
+    valid, age = torch.rand(T, B, K) < 0.5, torch.rand(T, B, K) * 10
+    reset = torch.rand(T, B) < 0.2
+    h0 = torch.randn(B, 256)
+    mu, hs = net.unroll(feat, vec, h0, mem, valid, age, reset)
+    h = h0
+    for t in range(T):
+        h = h * (~reset[t])[:, None]
+        a, h = net.core(feat[t], vec[t], h, mem[t], valid[t], age[t])
+        assert torch.allclose(a, mu[t], atol=1e-5) and torch.allclose(h, hs[t], atol=1e-5)

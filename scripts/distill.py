@@ -46,6 +46,7 @@ p.add_argument("--long-share", type=float, default=1.0, help="with --long: share
 p.add_argument("--long-teacher", default=None, help="with --long: teacher for the long courses (default --teacher)")
 p.add_argument("--max-gates", type=int, default=12, help="with --long: the renderer's cost grows with this")
 p.add_argument("--marks", action="store_true", help="with --long: rainbow gates with symbols, and the next gate's mark as an extra target")
+p.add_argument("--window", action="store_true", help="--arch mem, long courses: draw only the objects near the drone (~5x faster frames)")
 p.add_argument("--fov", type=float, nargs=2, default=None, help="horizontal FOV range in degrees, drawn per episode (default: fixed 100)")
 p.add_argument("--tilt", type=float, nargs=2, default=None, help="camera uptilt range in degrees, drawn per episode (default: fixed 45)")
 p.add_argument("--cam-noise", type=float, nargs=2, default=(0.0, 0.0), help="std (deg) of the FOV and tilt given to the net (--arch mem)")
@@ -72,6 +73,7 @@ dev = torch.device(a.device)
 
 params = params_from(a.phys)
 cam = dict(fov=tuple(a.fov) if a.fov else None, tilt=tuple(a.tilt) if a.tilt else None, cam_noise=tuple(a.cam_noise))
+win = dict(window=a.window) if mem else {}
 
 
 class Group:
@@ -86,7 +88,7 @@ class Group:
         env.reset_mask(torch.ones(n, dtype=torch.bool, device=dev))
         self.obs, _ = env.observe()
         self.teacher, _ = load_teacher(teacher_path, a.device)
-        self.sens = Sensors(env, seed=seed + 1, memory=mem, **(cam if mem else dict(fov=cam["fov"], tilt=cam["tilt"])))
+        self.sens = Sensors(env, seed=seed + 1, memory=mem, **(cam if mem else dict(fov=cam["fov"], tilt=cam["tilt"])), **win)
         self.done = torch.zeros(n, dtype=torch.bool, device=dev)
 
     def targets(self):
@@ -133,7 +135,7 @@ def save(path, **kw):
 
 
 def policy():
-    return MemStudentPolicy(net, **cam) if mem else StudentPolicy(net)
+    return MemStudentPolicy(net, **cam, **win) if mem else StudentPolicy(net)
 
 
 @torch.no_grad()
@@ -195,16 +197,17 @@ for it in range(1, a.iters + 1):
     for _ in range(a.epochs):
         for j in torch.randperm(a.envs, device=dev).chunk(a.chunks):
             f = net.encode(I[:, j].flatten(0, 1)).view(len(imgs), len(j), -1)
-            hh, la, lx = h0[j], 0.0, 0.0
-            for t in range(a.horizon):
-                hh = hh * (~Z[t, j])[:, None]
-                if mem:
-                    mu, hh = net.core(f[t // FRAME_EVERY], V[t, j], hh, M[t, j], Q[t, j], G[t, j])
-                else:
+            if mem:                                     # the same as the loop below, with the h-free parts batched over time
+                mu, hs = net.unroll(f.repeat_interleave(FRAME_EVERY, 0), V[:, j], h0[j], M[:, j], Q[:, j], G[:, j], Z[:, j])
+                la, lx = (mu - A[:, j]).square().mean(), (net.aux(hs) - X[:, j]).square().mean()
+            else:
+                hh, la, lx = h0[j], 0.0, 0.0
+                for t in range(a.horizon):
+                    hh = hh * (~Z[t, j])[:, None]
                     mu, hh = net.core(f[t // FRAME_EVERY], V[t, j], hh)
-                la = la + (mu - A[t, j]).square().mean()
-                lx = lx + (net.aux(hh) - X[t, j]).square().mean()
-            la, lx = la / a.horizon, lx / a.horizon
+                    la = la + (mu - A[t, j]).square().mean()
+                    lx = lx + (net.aux(hh) - X[t, j]).square().mean()
+                la, lx = la / a.horizon, lx / a.horizon
             opt.zero_grad(set_to_none=True)
             (la + 0.5 * lx).backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)

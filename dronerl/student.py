@@ -30,11 +30,16 @@ EXTRA_DIM = 7                                          # MemStudent aux targets:
 class Sensors:
     """What the student may see: a one-frame-old camera image and IMU + previous action. Nothing privileged."""
 
-    def __init__(self, env, seed=0, appearance=0.3, supersample=2, fov=None, tilt=None, cam_noise=(0.0, 0.0), memory=False):
+    def __init__(self, env, seed=0, appearance=0.3, supersample=2, fov=None, tilt=None, cam_noise=(0.0, 0.0), memory=False,
+                 window=False):
         """fov=(lo, hi) degrees: horizontal FOV drawn uniformly per episode (default: always HFOV). tilt=(lo, hi): camera uptilt
         per episode (default: EnvCfg.cam_uptilt_deg). cam_noise=(fov, tilt) std in degrees of the believed values in cam().
-        memory=True keeps the ring buffer of still frames. With the defaults everything is exactly as before."""
+        memory=True keeps the ring buffer of still frames. window=True (long courses only) draws just the gates and obstacles
+        near the drone (see _window), which makes long-course frames ~3x cheaper. With the defaults everything is exactly as before."""
         self.env, self.appearance = env, appearance
+        self.window = window and env.long
+        if self.window and getattr(env.course.cfg, "marks", False):
+            raise ValueError("window=True would recolour rainbow gates (their colour follows the slot)")
         self.fov, self.tilt_range, self.cam_noise, self.memory = fov, tilt, cam_noise, memory
         self.r = Renderer(env.course.cfg, IMG, IMG, HFOV, env.device, seed=seed, supersample=supersample)
         n, d = env.n, env.device
@@ -66,7 +71,38 @@ class Sensors:
         s = self.env.sim
         tilt = self.tilt if self.tilt_range is not None else self.env.cfg.cam_uptilt_deg
         p, q = fpv_camera_pose(s.pos, s.quat, tilt, offset=(0.05, 0.0, 0.03))
-        return self.r.render(self.env.course.state, p, q)[0]
+        if not self.window:
+            return self.r.render(self.env.course.state, p, q)[0]
+        st, ci, bi = self._window()
+        full = self.r.appearance
+        app = dict(full)                                  # each obstacle keeps the colour it has in the full picture
+        for key, idx in (("cyl", ci), ("box", bi)):
+            c = full[key].expand(self.env.n, *full[key].shape[1:])
+            app[key] = c.gather(1, (idx % c.shape[1])[..., None].expand(-1, -1, 3))
+        self.r.appearance = app
+        try:
+            return self.r.render(st, p, q)[0]
+        finally:
+            self.r.appearance = full
+
+    def _window(self, back=1, ahead=2):
+        """Long courses: gates next-back .. next+ahead and the obstacles of the legs leading to them (leg k owns cylinders 2k,
+        2k+1 and box k). Everything else is at least one gate behind or two legs beyond the next gate, so 30+ m away or behind
+        the camera. Indices are clamped; a repeated index just draws the same object twice."""
+        from .track import TrackState, _gather
+        full, ng = self.env.course.state, self.env.next_gate
+        G = full.gate_yaw.shape[1]
+        cur = torch.minimum(ng, full.n_gates - 1)
+        k = torch.arange(-back, ahead + 1, device=ng.device)
+        gi = (cur[:, None] + k[None]).clamp(0, G - 1)
+        ci = (2 * (cur[:, None] - back) + torch.arange(2 * (back + ahead + 1), device=ng.device)[None]).clamp(0, 2 * G - 1)
+        bi = gi
+        st = TrackState(gate_pos=_gather(full.gate_pos, gi), gate_yaw=_gather(full.gate_yaw, gi), gate_last=_gather(full.gate_last, gi),
+                        cyl_xy=_gather(full.cyl_xy, ci), cyl_r=_gather(full.cyl_r, ci), cyl_h=_gather(full.cyl_h, ci),
+                        cyl_on=_gather(full.cyl_on, ci), box_pos=_gather(full.box_pos, bi), box_half=_gather(full.box_half, bi),
+                        box_yaw=_gather(full.box_yaw, bi), box_on=_gather(full.box_on, bi), start_pos=full.start_pos,
+                        start_yaw=full.start_yaw, n_gates=full.n_gates)
+        return st, ci, bi
 
     def reset_all(self):
         every = torch.ones(self.env.n, dtype=torch.bool, device=self.env.device)
@@ -222,24 +258,49 @@ class MemStudent(nn.Module):
     def encode(self, img):
         return self.cnn(img.permute(0, 3, 1, 2).float() / 127.5 - 1)
 
-    def recall(self, feat, v, h, mem, valid, age):
-        """mem (N,K,feat) cached features, valid (N,K) bool, age (N,K) seconds -> (N,d)."""
+    def tokens(self, mem, valid, age):
+        """Keys and values of the remembered frames plus the null token. mem (...,K,feat) -> two (...,K+1,d); h is not needed."""
         mem = torch.where(valid[..., None], mem, torch.zeros_like(mem))                  # a missing frame is blank, never a copy
         off = torch.where(valid, age - self.age_ref, torch.zeros_like(age))
         t = F.elu(self.tok(mem) + self.age_slot + self.age_lin(off[..., None]))
-        t = torch.cat([self.null.expand(t.shape[0], 1, -1), t], 1)                       # (N,K+1,d)
-        key, val = self.kv(t).chunk(2, -1)
-        q = self.q(torch.cat([feat, v, h], 1))
-        logit = (key * q[:, None]).sum(-1) / math.sqrt(q.shape[-1])
-        ok = torch.cat([torch.ones_like(valid[:, :1]), valid], 1)
-        w = torch.softmax(torch.where(ok, logit, torch.full_like(logit, -1e4)), 1)
-        return (w[..., None] * val).sum(1)
+        t = torch.cat([self.null.expand(*t.shape[:-2], 1, -1), t], -2)
+        return self.kv(t).chunk(2, -1)
+
+    def attend(self, q, key, val, valid):
+        logit = (key * q[..., None, :]).sum(-1) / math.sqrt(q.shape[-1])
+        ok = torch.cat([torch.ones_like(valid[..., :1]), valid], -1)
+        w = torch.softmax(torch.where(ok, logit, torch.full_like(logit, -1e4)), -1)
+        return (w[..., None] * val).sum(-2)
+
+    def recall(self, feat, v, h, mem, valid, age):
+        """mem (N,K,feat) cached features, valid (N,K) bool, age (N,K) seconds -> (N,d)."""
+        key, val = self.tokens(mem, valid, age)
+        return self.attend(self.q(torch.cat([feat, v, h], 1)), key, val, valid)
 
     def core(self, feat, vec, h, mem, valid, age):
         v = self.vec(vec)
         m = self.recall(feat, v, h, mem, valid, age)
         h = self.gru(torch.cat([feat, v, m, valid.float()], 1), h)
         return self.head(torch.cat([h, v], 1)), h
+
+    def unroll(self, feat, vec, h, mem, valid, age, reset):
+        """Training: core() over a window, with everything that does not depend on h computed for all steps at once.
+        feat (T,B,feat), vec (T,B,.), mem (T,B,K,feat), valid/age (T,B,K), reset (T,B) bool. -> actions (T,B,4), h (T,B,H)."""
+        v = self.vec(vec)
+        key, val = self.tokens(mem, valid, age)
+        hd = h.shape[1]
+        fv = torch.cat([feat, v], -1)
+        q0 = F.linear(fv, self.q.weight[:, :-hd], self.q.bias)
+        Wh = self.q.weight[:, -hd:]
+        flag = valid.float()
+        hs = []
+        for t in range(feat.shape[0]):
+            h = h * (~reset[t])[:, None]
+            m = self.attend(q0[t] + F.linear(h, Wh), key[t], val[t], valid[t])
+            h = self.gru(torch.cat([fv[t], m, flag[t]], 1), h)
+            hs.append(h)
+        hs = torch.stack(hs)
+        return self.head(torch.cat([hs, v], -1)), hs
 
     @torch.no_grad()
     def graft(self, old):
@@ -284,9 +345,9 @@ class MemStudentPolicy:
     """MemStudent behind the teacher's interface. The feature of each remembered frame is taken from the CNN pass that the
     newest frame gets anyway, so memory costs no extra CNN work. blank=True hides all old frames (an ablation)."""
 
-    def __init__(self, net, seed=99, appearance=0.3, fov=None, tilt=None, cam_noise=(0.0, 0.0), blank=False):
+    def __init__(self, net, seed=99, appearance=0.3, fov=None, tilt=None, cam_noise=(0.0, 0.0), blank=False, window=False):
         self.net, self.seed, self.app, self.blank = net, seed, appearance, blank
-        self.cam_kw = dict(fov=fov, tilt=tilt, cam_noise=cam_noise)
+        self.cam_kw = dict(fov=fov, tilt=tilt, cam_noise=cam_noise, window=window)
 
     def reset(self, env):
         self.s = Sensors(env, self.seed, self.app, memory=True, **self.cam_kw)
@@ -320,7 +381,7 @@ class MemStudentPolicy:
 
 
 def student_policy(path, device, **kw):
-    """kw (MemStudent only): fov, tilt, cam_noise, blank -- see MemStudentPolicy."""
+    """kw (MemStudent only): fov, tilt, cam_noise, blank, window -- see MemStudentPolicy."""
     ck = torch.load(path, map_location=device, weights_only=False)
     if ck["hp"].get("arch") == "mem":
         hp = {k: v for k, v in ck["hp"].items() if k != "arch"}

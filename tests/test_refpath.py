@@ -190,3 +190,15 @@ def test_mid_start_on_route():
     v = env.sim.vel
     sp = v[:, :2].norm(dim=1)
     assert (v[:, 0] > 5.5).all() and (sp < 14.5).all()
+
+
+def test_mid_start_lateral_offset():
+    st = TrackState(gate_pos=torch.tensor([[[12.0, 0.0, 1.5], [26.0, 0.0, 1.5], [40.0, 0.0, 1.5]]]), gate_yaw=torch.zeros(1, 3),
+                    cyl_xy=torch.zeros(1, 6, 2), cyl_r=torch.full((1, 6), 0.3), cyl_h=torch.ones(1, 6), cyl_on=torch.zeros(1, 6, dtype=torch.bool),
+                    box_pos=torch.zeros(1, 3, 3), box_half=torch.ones(1, 3, 3), box_yaw=torch.zeros(1, 3), box_on=torch.zeros(1, 3, dtype=torch.bool),
+                    start_pos=torch.tensor([[0.0, 0.0, 1.5]]), start_yaw=torch.zeros(1), n_gates=torch.tensor([3]), gate_last=torch.tensor([[0.0, 0.0, 1.0]]))
+    env = RaceEnv(512, "cpu", EnvCfg(mid_start=1.0, mid_lat=0.8), TrackCfg(layout=st), seed=3)
+    env.fixed_difficulty = 0.0
+    env.reset_mask(torch.ones(512, dtype=torch.bool))
+    y = env.sim.pos[:, 1]
+    assert (y.abs() <= 0.8 + 1e-5).all() and (y > 0.6).any() and (y < -0.6).any()

@@ -43,7 +43,7 @@ for kv in a.set:
     k, v = kv.split("=")
     c = next((c for c in (ecfg, pcfg) if hasattr(c, k)), None)
     assert c is not None, f"unknown field {k}"
-    setattr(c, k, type(getattr(c, k))(float(v)))
+    setattr(c, k, tuple(float(x) for x in v.split(",")) if isinstance(getattr(c, k), tuple) else type(getattr(c, k))(float(v)))
 out = os.path.join("runs", a.name)
 os.makedirs(out, exist_ok=True)
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

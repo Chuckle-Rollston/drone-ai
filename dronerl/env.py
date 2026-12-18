@@ -45,6 +45,7 @@ class EnvCfg:
                                    # experiences lines it would not explore by itself, such as between two obstacles. 0 = off
     mid_frac: tuple = (0.05, 0.6)  # ... where along the leg's route
     mid_speed: tuple = (6.0, 14.0) # ... and how fast, along the route
+    mid_lat: float = 0.0           # ... up to this many metres to either side of the route (uniform), heading unchanged
     cam_uptilt_deg: float = 45.0   # the nose is far down at speed; 45 deg sees the gate most often
     view_free_deg: float = 40.0    # no view cost while the target is within this angle of the camera axis
     # disturbances at randomize = 1
@@ -150,7 +151,7 @@ class RaceEnv:
     def _mid_start(self, mask, pos0, vel0, yaw0):
         """Replace the start of a share of the resets by a point on the reference route of leg k >= 1, flying along it."""
         c, st, n = self.cfg, self.course.state, self.n
-        u = self._rand(n, 4)
+        u = self._rand(n, 5 if c.mid_lat > 0 else 4)
         ar = torch.arange(n, device=self.device)
         mid = (u[:, 0] < c.mid_start) & (self.goal >= 2)
         k = torch.minimum(1 + (u[:, 1] * (self.goal - 1).float()).long(), self.goal - 1)
@@ -166,6 +167,8 @@ class RaceEnv:
         t = ((s - (cum[ar, j] - sl[ar, j])) / lj).clamp(0, 1)
         dirn = seg[ar, j] / lj[:, None]
         xy = ref[ar, j] + t[:, None] * seg[ar, j]
+        if c.mid_lat > 0:
+            xy = xy + (c.mid_lat * (2 * u[:, 4:5] - 1)) * torch.stack((-dirn[:, 1], dirn[:, 0]), 1)
         zb = st.gate_pos[ar, k, 2]
         za = torch.where(k > 0, st.gate_pos[ar, (k - 1).clamp(min=0), 2], st.start_pos[:, 2])
         z = za + (zb - za) * f

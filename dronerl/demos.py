@@ -34,6 +34,9 @@ log does not contain is rebuilt as follows:
   * wind (critic input only): zero. An unknown level is also entered as zero.
 
 CSV import:  python -m dronerl.demos flight.csv course.json flight.npz --source human     (see from_csv)
+
+Version 2 (dronerl/flights.py) holds flights on long courses flown in the simulator (scripts/fly.py), with the full simulator
+state of every sample; load_demo() reads version 1 only and says so for a version 2 file.
 """
 from __future__ import annotations
 
@@ -159,6 +162,13 @@ def validate(d: Demo, name="demo") -> Demo:
     need(np.abs(nrm - 1).max() < 0.01, f"quat is not a unit quaternion (norm {nrm.min():.3g}..{nrm.max():.3g})")
     out["quat"] = out["quat"] / nrm[:, None]
 
+    check_motion(out, need)
+    return Demo(**{k: v.astype(np.float32) if isinstance(v, np.ndarray) else v for k, v in out.items()})
+
+
+def check_motion(out, need):
+    """Checks that pose, velocities and stick commands (arrays in dict out) describe one consistent motion: need(ok, message)
+    is called for each test. Used for both file versions."""
     # Pose and rates must describe the same motion. Medians, so that impulsive disturbances and glitches do not matter.
     v_fd = np.diff(out["pos"], axis=0) * RATE
     v = 0.5 * (out["vel"][1:] + out["vel"][:-1])
@@ -174,7 +184,6 @@ def validate(d: Demo, name="demo") -> Demo:
         if cmd.std() > 0.05 and got.std() > 0.3:
             c = np.corrcoef(cmd, got)[0, 1]
             need(c > -0.4, f"{axis} command and measured {axis} rate are anti-correlated ({c:.2f}): reversed sign? See the axis convention in dronerl/demos.py")
-    return Demo(**{k: v.astype(np.float32) if isinstance(v, np.ndarray) else v for k, v in out.items()})
 
 
 def save_demo(path, demo: Demo):
@@ -199,6 +208,8 @@ def load_demo(path) -> Demo:
         raise
     except Exception as e:
         raise DemoError(f"{path}: not a readable .npz file ({e})") from e
+    if "version" in f and f["version"].ndim == 0 and int(f["version"]) == 2:
+        raise DemoError(f"{path}: a version 2 flight (long course, simulator state); read it with dronerl.flights.load_flight")
     if KEYS - set(f):
         raise DemoError(f"{path}: missing {sorted(KEYS - set(f))}")
     if set(f) - KEYS:

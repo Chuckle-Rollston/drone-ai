@@ -1,0 +1,37 @@
+{
+ "name": "gap_none_v6",
+ "marks": false,
+ "start_pos": [-33.826, -11.076, 1.216],
+ "start_yaw": -0.047,
+ "gate_yaw": [0.076, 0.222, 0.432, 0.407, 0.38, 0.516],
+ "gate_pos": [
+  [-25.841, -10.784, 2.04],
+  [-11.66, -8.622, 2.04],
+  [1.38, -4.68, 2.04],
+  [11.575, 1.873, 2.04],
+  [23.23, 4.766, 2.04],
+  [33.841, 10.784, 2.04]
+ ],
+ "cylinders": [
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null
+ ],
+ "boxes": [
+  null,
+  null,
+  null,
+  null,
+  null,
+  null
+ ]
+}

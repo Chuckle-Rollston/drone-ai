@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 
 import numpy as np
@@ -230,3 +231,69 @@ def track_cfg(*paths) -> TrackCfg:
     if len(marks) > 1:
         raise ValueError("the files disagree on marks")
     return TrackCfg(layout=load(*paths), marks=marks.pop())
+
+
+# ------------------------------------------------------------------ exact arrays (recorded flights, live flying)
+def to_arrays(st: TrackState, i=0, name="", marks=False) -> dict:
+    """Course i as float32 numpy arrays with the fields of the file format (empty slots are rows of NaN). Unlike save(), nothing is
+    rounded and no rule is checked, so a course rebuilt by from_arrays() is bit-identical to the one flown."""
+    n = int(st.n_gates[i])
+    slot = lambda x, on: np.where(on.cpu().numpy()[:, None], x.cpu().numpy(), np.nan).astype(np.float32)
+    cyl = torch.cat((st.cyl_xy[i], st.cyl_r[i, :, None], st.cyl_h[i, :, None]), 1)[:2 * n]
+    box = torch.cat((st.box_pos[i], st.box_half[i], st.box_yaw[i, :, None]), 1)[:n]
+    return dict(name=str(name), marks=bool(marks), start_pos=st.start_pos[i].cpu().numpy().astype(np.float32),
+                start_yaw=np.float32(st.start_yaw[i].cpu()), gate_pos=st.gate_pos[i, :n].cpu().numpy().astype(np.float32),
+                gate_yaw=st.gate_yaw[i, :n].cpu().numpy().astype(np.float32),
+                cylinders=slot(cyl, st.cyl_on[i, :2 * n]), boxes=slot(box, st.box_on[i, :n]))
+
+
+def from_arrays(courses: list, cols=0) -> TrackState:
+    """TrackState (N = len(courses), CPU) from to_arrays() dicts, padded to max(gates, cols) columns like Track pads its layouts.
+    No rule check: flights may be recorded on courses the generator would not make."""
+    G = max([cols] + [len(c["gate_yaw"]) for c in courses])
+    parts = []
+    for c in courses:
+        n = len(c["gate_yaw"])
+        f = lambda key, rows, w: np.asarray(c.get(key, np.zeros((0, w))), dtype=np.float32).reshape(-1, w)
+        cyl, box = f("cylinders", 2 * n, 4), f("boxes", n, 7)
+        if len(c["gate_pos"]) != n or len(cyl) > 2 * n or len(box) > n:
+            raise ValueError(f"{n} gates need {n} gate_pos rows, at most {2 * n} cylinders and {n} boxes")
+        pad = lambda x, m, empty: np.concatenate([x, np.tile(np.asarray(empty, dtype=np.float32), (m - len(x), 1))])
+        con, bon = ~np.isnan(cyl).any(1), ~np.isnan(box).any(1)
+        C = pad(np.where(con[:, None], cyl, [0.0, 0.0, 0.1, 0.1]), 2 * G, [0.0, 0.0, 0.1, 0.1])
+        B = pad(np.where(bon[:, None], box, [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0]), G, [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0])
+        t = lambda x: torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32))[None]
+        b = lambda x, m: torch.from_numpy(np.concatenate([x, np.zeros(m - len(x), dtype=bool)]))[None]
+        parts.append(TrackState(
+            gate_pos=t(pad(np.asarray(c["gate_pos"], dtype=np.float32).reshape(n, 3), G, [0.0, 0.0, -500.0])),
+            gate_yaw=t(np.concatenate([np.asarray(c["gate_yaw"], dtype=np.float32), np.zeros(G - n, dtype=np.float32)])),
+            cyl_xy=t(C[:, :2]), cyl_r=t(C[:, 2]), cyl_h=t(C[:, 3]), cyl_on=b(con, 2 * G),
+            box_pos=t(B[:, :3]), box_half=t(B[:, 3:6]), box_yaw=t(B[:, 6]), box_on=b(bon, G),
+            start_pos=t(np.asarray(c["start_pos"], dtype=np.float32)), start_yaw=torch.tensor([float(c["start_yaw"])], dtype=torch.float32),
+            n_gates=torch.tensor([n]), gate_last=t((np.arange(G) == n - 1).astype(np.float32))))
+    return TrackState(**{k: torch.cat([getattr(s, k) for s in parts]) for k in vars(parts[0])})
+
+
+def read_file(path) -> dict:
+    """A course file as to_arrays() would give it (values as written, null -> NaN rows), without the rule check of load()."""
+    with open(path) as f:
+        c = json.load(f)
+    n = len(c["gate_yaw"])
+    rows = lambda key, w: np.array([[math.nan] * w if x is None else x for x in c.get(key, [])] or np.zeros((0, w)), dtype=np.float32)
+    return dict(name=c.get("name", ""), marks=bool(c.get("marks", False)), start_pos=np.array(c["start_pos"], dtype=np.float32),
+                start_yaw=np.float32(c["start_yaw"]), gate_pos=np.array(c["gate_pos"], dtype=np.float32).reshape(n, 3),
+                gate_yaw=np.array(c["gate_yaw"], dtype=np.float32), cylinders=rows("cylinders", 4), boxes=rows("boxes", 7))
+
+
+def write_file(c: dict, path):
+    """Writes to_arrays() output as a course file (rounded to 1 mm / 1 mrad, no rule check). For flights use the arrays in the file."""
+    r = lambda x: [round(float(v), 3) for v in np.ravel(x)]
+    rows = lambda x: [None if np.isnan(row).any() else r(row) for row in x]
+    head = dict(name=c["name"], marks=bool(c["marks"]), start_pos=r(c["start_pos"]), start_yaw=round(float(c["start_yaw"]), 3),
+                gate_yaw=r(c["gate_yaw"]))
+    body = dict(gate_pos=[r(x) for x in c["gate_pos"]], cylinders=rows(c["cylinders"]), boxes=rows(c["boxes"]))
+    text = [f" {json.dumps(k)}: {json.dumps(v)}" for k, v in head.items()]
+    text += [f" {json.dumps(k)}: [\n  " + ",\n  ".join(map(json.dumps, v)) + "\n ]" for k, v in body.items()]
+    with open(path + ".tmp", "w") as f:
+        f.write("{\n" + ",\n".join(text) + "\n}\n")
+    os.replace(path + ".tmp", path)

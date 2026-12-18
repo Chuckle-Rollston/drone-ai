@@ -452,6 +452,51 @@ class QuadSim:
         self._sensor = torch.cat((bias, noise[:, 3 * s : 3 * s + 6]), 1)
         self.last_path = torch.stack(path, 1)
 
+    # ------------------------------------------------------- state snapshots
+    # Everything that evolves during a flight, in the order of the flat vector get_state() returns. Together with the parameter
+    # block (get_params) it determines every later step exactly, apart from the noise the step generator draws.
+    # DYNAMIC is the part a training reset copies from a recorded flight (demo starts): rigid body, motors, rate controller,
+    # delayed commands and the last acceleration. Battery, wind, gusts and IMU errors then stay those of the training reset.
+    DYNAMIC = ("pos", "vel", "quat", "omega", "motor", "_ctrl", "_acc", "_force", "_hist")
+
+    def state_layout(self):
+        """((name, width), ...) of get_state()."""
+        return (("pos", 3), ("vel", 3), ("quat", 4), ("omega", 3), ("motor", 4), ("_ctrl", 9), ("_acc", 3), ("_force", 3),
+                ("_hist", 4 * self._hist_len), ("soc", 1), ("voltage", 1), ("wind", 3), ("_gust", 3), ("_sensor", 12))
+
+    @torch.no_grad()
+    def get_state(self) -> Tensor:
+        """(N,S) copy of the evolving state, see state_layout()."""
+        n = self.num_envs
+        return torch.cat([getattr(self, k).reshape(n, -1) for k, _ in self.state_layout()], 1)
+
+    @torch.no_grad()
+    def get_params(self) -> Tensor:
+        """(N,P) the per-env constants drawn at reset: parameter block, then the latency selection weights."""
+        return torch.cat((self._par, self._delay_w.reshape(self.num_envs, -1)), 1)
+
+    @torch.no_grad()
+    def set_state(self, mask, state, params=None, keys=None):
+        """Where mask (N,) is True, overwrite the state with rows of `state` (N,S) laid out as get_state(), and the constants with
+        `params` (N,P) from get_params() if given. keys: restrict to these state names (e.g. DYNAMIC). Other envs stay bit-identical."""
+        n, off, m1 = self.num_envs, 0, mask[:, None]
+        for k, w in self.state_layout():
+            if keys is None or k in keys:
+                old = getattr(self, k)
+                setattr(self, k, torch.where(m1, state[:, off:off + w], old.reshape(n, w)).reshape(old.shape))
+            off += w
+        if off != state.shape[1]:
+            raise ValueError(f"state has {state.shape[1]} columns, this simulator's layout has {off}")
+        if params is not None:
+            P = self._par.shape[1]
+            if params.shape[1] != P + self._delay_w[0].numel():
+                raise ValueError(f"params has {params.shape[1]} columns, expected {P + self._delay_w[0].numel()}")
+            self._par = torch.where(m1, params[:, :P], self._par)
+            self._unpack()
+            self._delay_w = torch.where(mask[:, None, None], params[:, P:].reshape(self._delay_w.shape), self._delay_w)
+        # the swept path of the next step starts at the new position
+        self.last_path = torch.where(mask[:, None, None], self.pos[:, None, :], self.last_path)
+
     # ---------------------------------------------------------------- sensors
     @torch.no_grad()
     def imu(self):

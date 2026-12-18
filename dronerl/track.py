@@ -35,12 +35,38 @@ class TrackCfg(CourseCfg):
     window_box: int = 2
     marks: bool = False         # the renderer colours gates in rainbow order and adds symbols (render.gate_style)
     layout: object = None        # TrackState of ready-made courses (courses.load): flown in turn instead of random ones
+    pad_gates: int = 0           # > the gates sampled: state tensors get this many gate columns (unused ones off), so that layouts
+                                 # with more gates, e.g. recorded flights for demo starts, can be written into the same state
 
 
 @dataclass
 class TrackState(CourseState):   # gate_* (N,G), cyl_* (N,2G), box_* (N,G); gates from n_gates on are copies far below ground
     n_gates: torch.Tensor = None     # (N,)
     gate_last: torch.Tensor = None   # (N,G) 1 for the finish gate; the renderer paints it blue and all others orange, unless cfg.marks
+
+
+def pad_state(st: TrackState, cols) -> TrackState:
+    """The same courses with `cols` gate columns (2 cols cylinder and cols box slots): added gates lie far below ground, added
+    obstacles are off. Returns st itself if it is wide enough."""
+    G = st.gate_yaw.shape[1]
+    if cols <= G:
+        return st
+    k = cols - G
+    def more(x, per_gate, fill):
+        shape = (x.shape[0], k * per_gate, *x.shape[2:])
+        return torch.cat((x, torch.full(shape, fill, dtype=x.dtype, device=x.device)), 1)
+    out = {}
+    for name, x in vars(st).items():
+        if name.startswith("cyl_"):
+            out[name] = more(x, 2, False if name == "cyl_on" else 0.1)
+        elif name.startswith("box_") or name in ("gate_yaw", "gate_last"):
+            out[name] = more(x, 1, False if name == "box_on" else 0.1 if name == "box_half" else 0.0)
+        elif name == "gate_pos":
+            far = torch.tensor([0.0, 0.0, -500.0], device=x.device).expand(x.shape[0], k, 3)
+            out[name] = torch.cat((x, far), 1)
+        else:
+            out[name] = x
+    return TrackState(**out)
 
 
 def _gather(x, idx):
@@ -54,6 +80,7 @@ class Track(Course):
         self.num_envs, self.device = num_envs, torch.device(device)
         self.cfg = cfg = cfg or TrackCfg()
         self.G = cfg.layout.gate_yaw.shape[1] if cfg.layout else cfg.fixed_gates or cfg.max_gates
+        self.cols = max(self.G, cfg.pad_gates)       # gate columns of the state; G is what layouts are sampled with
         self.gen = torch.Generator(device=self.device)
         self.gen.manual_seed(seed)
         self._lo = torch.tensor(cfg.bounds_lo, dtype=torch.float32, device=self.device)
@@ -85,9 +112,9 @@ class Track(Course):
     def sample(self, difficulty, chunk=1024) -> TrackState:
         if self.cfg.layout:
             i = torch.arange(len(difficulty), device=self.device) % len(self.cfg.layout.n_gates)
-            return TrackState(**{k: v.to(self.device)[i] for k, v in vars(self.cfg.layout).items()})
+            return pad_state(TrackState(**{k: v.to(self.device)[i] for k, v in vars(self.cfg.layout).items()}), self.cols)
         parts = [vars(self._sample_chunk(d)) for d in difficulty.to(torch.float32).clamp(0, 1).split(chunk)]
-        return TrackState(**{k: torch.cat([p[k] for p in parts]) for k in parts[0]})
+        return pad_state(TrackState(**{k: torch.cat([p[k] for p in parts]) for k in parts[0]}), self.cols)
 
     def _route(self, d, n_gates, tries=12):
         """One attempt per env at a route, grown leg by leg: each leg takes the first of `tries` random turns and lengths

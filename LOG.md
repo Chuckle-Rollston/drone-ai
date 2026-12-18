@@ -235,3 +235,19 @@
   after the first, 5-60% along it, at 6-14 m/s, with earlier gates counted as passed. The policy then experiences lines between
   obstacles and the critic learns their value. Training statistics (lap, success) include these shorter episodes; evaluation does not.
 - Started l1e 12:17 (PID 88832): as l1d plus `mid_start=0.3`. ETA ~15:00.
+
+## 2026-12-18 13:01 - where the detour is decided; l1e stopped at ~175, l1f started
+- l1e iteration 100: eval 73.1%, gap test 2 m 0.0% through; random hard courses through 0.4%, flown/shortest 1.127. No change.
+- Probes with teacher_long on the gap courses, drone started in flight on the shortest route (scratch script midprobe.py):
+  - started on the leg of the pair, 5-30% along it: through 100% (2 m and 3 m gaps), also with +-1 m lateral offsets and at 14-20 m/s;
+  - started right at the exit of the gate before the pair: through 100%;
+  - started 85-95% along the PREVIOUS leg (1-2 m before that gate): through 90-100%;
+  - started 50-60% along the previous leg (~6 m before the gate): through 1-4%, 2.5-3.0 m off.
+  So the policy threads gaps happily once it is lined up; the detour is decided 2-6 m BEFORE the gate that precedes the pair,
+  while the pair is still shown in the "next leg" observation slots: it sets up its gate exit to the outside, then follows through.
+  With the next leg's obstacles hidden it exits straight and goes through 92-97% of pairs (but crashes often, as it then sees
+  them late).
+- This explains why l1e's starts (only after the gate, on the route) taught nothing: the policy already threads from there.
+- l1f (13:01, PID 93832): starts anywhere 0-95% along a leg (so also inside the decision window before a gate), +-0.5 m,
+  10-20 m/s, 40% of resets; stronger cross-track term (k_xt 0.05, free 0.75 m); lr decay from 400. Same base as l1d/l1e otherwise.
+  Stopped l1e (PID 88832).

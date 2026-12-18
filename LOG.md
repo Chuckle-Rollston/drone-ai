@@ -241,3 +241,11 @@
   ETA ~22:15 AEDT. At iteration 20 the own counter was right on 91.8% of judged steps (few episodes use it yet), pass loss 0.041.
 - Machines are statistically but not bitwise equal (teacher_long 86.5% vs 86.7%), so the final s2e / s2d / student.pt comparison will be
   run on one machine.
+
+## 2026-12-18 14:20 - s2d stopped by the coordinator (owner's decision) at iteration ~475
+- Reasons (from the main checkout's LOG): trailed student.pt, distils teacher_long (which never threads gaps), and held ~24 GB of the GPU.
+  runs/s2d/best.pt (iteration 450, saved 14:10) and last.pt are kept. Selection evals (256 episodes, seed 777, randomised camera):
+  it 150 two-gate 43.8% / long 0.8%; it 300 39.5% / 3.9%; it 450 45.3% / 3.1%. For comparison, student.pt under the same camera and
+  physics randomisation: ~57% two-gate (500 episodes, seed 11), 0% long.
+- New rule: the next student is distilled only from a teacher that passes the gap test (l1g/l1h in progress).
+- s2e (M1 Max) continues: iteration 80, own-counter share 0.21, own counter right on 98.7% of judged steps, pass loss 0.013, read loss 0.013.

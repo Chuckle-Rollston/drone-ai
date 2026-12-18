@@ -62,29 +62,119 @@ class ObstacleEncoder(nn.Module):
         return self.out(torch.cat([e.amax(1), e.mean(1)], -1))
 
 
+class RelationalEncoder(nn.Module):
+    """Attention over the obstacle slots driven by pairwise geometry, one trunk shared by actor and critic.
+
+    A gap is a relation between two obstacles, which per-slot encoding followed by pooling can blur. Here every active slot
+    attends to the others. Geometry is measured in plan view against the line from the drone to the next gate: each slot's
+    lateral offset and distance along that line, and for each pair the horizontal centre distance, the surface gap, both
+    lateral offsets and how far the line passes between them. A learned weighting of these pair scalars (one of them a hinge on
+    the gap width), plus a learned score of the other slot, gives the attention logits; the attention-weighted pair scalars are passed on with the attended
+    slot features. Switched-off slots are masked out. Max and mean pooled features go through a small map per head (actor,
+    critic) that is added to the first hidden layer's pre-activation; its last weights start at zero, so attaching the
+    encoder to a trained network changes nothing.
+    Inputs are raw observations: slot features at `start` (see RaceEnv.observe), body velocity obs[3:6], next gate corners
+    obs[38:50], and world up in the body frame, the third row of the rotation matrix, obs[12:15].
+    Speed on MPS: per-slot layers run as 2-D matmuls, pair tensors hold a few scalars only, no per-pair matmul with a tiny
+    inner size, and the output is added with one addmm. Wide (B, 6, 6, k) activations and 3-D Linear layers were the slow parts."""
+    M, F, P = 6, 10, 6
+
+    def __init__(self, start, out, width=32, rank=64):
+        super().__init__()
+        self.start, self.width = start, width
+        self.tok = nn.Sequential(nn.Linear(self.F + 11, width), nn.ELU(), nn.Linear(width, width), nn.ELU())
+        self.score = nn.Parameter(torch.randn(width) * 0.1)
+        self.pair_w = nn.Parameter(torch.randn(self.P) * 0.3)
+        self.mix = nn.Sequential(nn.Linear(width + self.P, width), nn.ELU())
+        self.down = nn.ModuleList([nn.Linear(2 * width, rank) for _ in range(2)])     # actor, critic
+        self.up = nn.ParameterList([nn.Parameter(torch.zeros(out, rank)) for _ in range(2)])   # zero: no effect at first
+
+    @torch.no_grad()
+    def geometry(self, obs):
+        """Everything that depends on the observation only (no gradient): slot inputs (B*m, F+11), pair scalars (B,m,m,P),
+        additive attention mask (B,1,m), slot mask (B,m,1) and 1 / active slots (B,1)."""
+        s, m, f = self.start, self.M, self.F
+        B = obs.shape[0]
+        ob, on = obs[:, s:s + m * f].reshape(B, m, f), obs[:, s + m * f:s + m * f + m]
+        gate = obs[:, 38:50].reshape(B, 4, 3).mean(1)                 # next gate centre, body frame, /10
+        up = obs[:, 12:15]
+        gh = gate - (gate * up).sum(-1, keepdim=True) * up             # plan-view direction to the gate
+        fwd = gh / gh.norm(dim=-1, keepdim=True).clamp(min=1e-3)
+        lat = torch.linalg.cross(up, fwd)                              # left of the line to the gate
+        cen = ob[..., 4:7] * 10
+        x, y = (cen * fwd[:, None]).sum(-1), (cen * lat[:, None]).sum(-1)                  # (B,m) metres
+        rad = ob[..., 7:9].amax(-1)                                    # plan-view radius (box yaw unknown: upper bound)
+        ctx = torch.cat([obs[:, 3:6], gate, up], 1)
+        tok_in = torch.cat([ob, (x / 10)[..., None], (y / 5)[..., None], ctx[:, None].expand(B, m, 9)], -1).reshape(B * m, -1)
+        dx, dy = x[:, None] - x[:, :, None], y[:, None] - y[:, :, None]       # (B,m,m): j - i
+        dist = torch.sqrt(dx * dx + dy * dy + 1e-6)
+        gap = dist - rad[:, None] - rad[:, :, None]
+        yi, yj = y[:, :, None].expand(B, m, m), y[:, None].expand(B, m, m)
+        between = torch.relu(-yi * yj).sqrt()                          # > 0 when the line to the gate runs between i and j
+        pf = torch.stack([dist / 5, gap / 2, yi / 5, yj / 5, between / 2, torch.relu(1.5 - gap)], -1)   # (B,m,m,P)
+        return tok_in, pf, ((on - 1) * 1e4)[:, None], on[..., None], 1 / on.sum(1, keepdim=True).clamp(min=1)
+
+    def trunk(self, obs):
+        m, w = self.M, self.width
+        B = obs.shape[0]
+        tok_in, pf, neg, on, inv = self.geometry(obs)
+        h = self.tok(tok_in)                                           # (B*m, w)
+        # broadcast products and sums: matmuls with an inner or outer size this small are slow on MPS
+        logit = (pf * self.pair_w).sum(-1) + ((h * self.score).sum(-1).view(B, 1, m) + neg)
+        att = torch.softmax(logit, -1)                                 # (B,m,m); switched-off slots get no weight
+        msg = torch.cat([torch.bmm(att, h.view(B, m, w)), (att[..., None] * pf).sum(2)], -1)
+        e = (h + self.mix(msg.view(B * m, -1))).view(B, m, w) * on
+        return torch.cat([e.amax(1), e.sum(1) * inv], -1)
+
+    def add_to(self, pre, t, i):
+        """pre-activation of the first hidden layer (B,out) plus this encoder's contribution for head i (0 actor, 1 critic)."""
+        return torch.addmm(pre, self.down[i](t), self.up[i].t())
+
+
 class ActorCritic(nn.Module):
+    """obst_enc: False (plain MLPs), True or "pool" (a pooled ObstacleEncoder each for actor and critic), "rel" (one shared
+    RelationalEncoder), or "pool+rel" (both: how a "pool" checkpoint is grafted; identical outputs until the new part trains)."""
+
     def __init__(self, obs_dim, priv_dim, act_dim=4, hidden=(512, 256, 128), init_std=0.4, thrust_bias=0.0, raw_from=None, obst_enc=False):
         super().__init__()
-        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden), raw_from=raw_from, obst_enc=obst_enc)
+        obst_enc = "pool" if obst_enc is True else obst_enc or ""
+        assert obst_enc in ("", "pool", "rel", "pool+rel"), obst_enc
+        self.hp = dict(obs_dim=obs_dim, priv_dim=priv_dim, act_dim=act_dim, hidden=tuple(hidden), raw_from=raw_from,
+                       obst_enc=True if obst_enc == "pool" else obst_enc or False)
         self.obs_norm, self.priv_norm = RunningNorm(obs_dim, raw_from), RunningNorm(priv_dim, raw_from)
         self.actor, self.critic = mlp(obs_dim, hidden, act_dim), mlp(priv_dim, hidden, 1)
-        self.enc_a = ObstacleEncoder(raw_from + 3, hidden[0]) if obst_enc else None
-        self.enc_c = ObstacleEncoder(raw_from + 3, hidden[0]) if obst_enc else None
+        pool = "pool" in obst_enc
+        self.enc_a = ObstacleEncoder(raw_from + 3, hidden[0]) if pool else None
+        self.enc_c = ObstacleEncoder(raw_from + 3, hidden[0]) if pool else None
+        self.rel = RelationalEncoder(raw_from + 3, hidden[0]) if "rel" in obst_enc else None
         self.log_std = nn.Parameter(torch.full((act_dim,), float(torch.tensor(init_std).log())))
         with torch.no_grad():
             self.actor[-1].weight.mul_(0.01)
             self.actor[-1].bias.zero_()
             self.actor[-1].bias[0] = thrust_bias
 
-    def act_mean(self, obs):
-        return self._run(self.actor, self.enc_a, self.obs_norm(obs), obs)
+    def _run(self, i, z, raw, t=None):
+        """Actor (i=0) or critic (i=1) on normalised input z; encoders read the raw input. t: shared trunk output, if known."""
+        net, enc = (self.actor, self.enc_a) if i == 0 else (self.critic, self.enc_c)
+        if enc is None and self.rel is None:
+            return net(z)
+        pre = net[0](z)
+        if enc is not None:
+            pre = pre + enc(raw)
+        if self.rel is not None:
+            pre = self.rel.add_to(pre, self.rel.trunk(raw) if t is None else t, i)
+        return net[1:](pre)
 
-    @staticmethod
-    def _run(net, enc, z, raw):
-        return net(z) if enc is None else net[1:](net[0](z) + enc(raw))
+    def act_mean(self, obs):
+        return self._run(0, self.obs_norm(obs), obs)
 
     def value(self, priv):
-        return self._run(self.critic, self.enc_c, self.priv_norm(priv), priv).squeeze(-1)
+        return self._run(1, self.priv_norm(priv), priv).squeeze(-1)
+
+    def both(self, obs, priv):
+        """act_mean(obs) and value(priv) with the shared trunk computed once (priv begins with obs)."""
+        t = self.rel.trunk(obs) if self.rel is not None else None
+        return self._run(0, self.obs_norm(obs), obs, t), self._run(1, self.priv_norm(priv), priv, t).squeeze(-1)
 
 
 def log_prob(a, mu, log_std):
@@ -125,9 +215,8 @@ class PPO:
         B = {k: [] for k in ("obs", "priv", "act", "logp", "mu", "val", "rew", "done")}
         obs, priv = self.obs, self.priv
         for _ in range(c.horizon):
-            mu = net.act_mean(obs)
+            mu, val = net.both(obs, priv)
             act = mu + net.log_std.exp() * torch.randn_like(mu)
-            val = net.value(priv)
             nobs, npriv, rew, done, timeout, _ = env.step(act)
             rew = rew * c.rew_scale + c.gamma * val * timeout.float()   # bootstrap truncated episodes
             for k, v in zip(B, (obs, priv, act, log_prob(act, mu, net.log_std), mu, val, rew, done.float())):
@@ -158,12 +247,12 @@ class PPO:
             kls = torch.zeros((), device=adv.device)
             for i in range(c.minibatches):
                 j = perm[i * mb:(i + 1) * mb]
-                mu = net.act_mean(D["obs"][j])
+                mu, v = net.both(D["obs"][j], D["priv"][j])
                 ls = net.log_std
                 ratio = (log_prob(D["act"][j], mu, ls) - D["logp"][j]).exp()
                 a = adv[j]
                 pl = -torch.min(ratio * a, ratio.clamp(1 - c.clip, 1 + c.clip) * a).mean()
-                v, ov, rt = net.value(D["priv"][j]), D["val"][j], D["ret"][j]
+                ov, rt = D["val"][j], D["ret"][j]
                 vc = ov + (v - ov).clamp(-c.clip, c.clip)
                 vl = 0.5 * torch.max((v - rt).square(), (vc - rt).square()).mean()
                 ent = ls.sum()

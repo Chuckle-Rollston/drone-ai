@@ -35,6 +35,8 @@ class TrackCfg(CourseCfg):
     window_box: int = 2
     marks: bool = False         # the renderer colours gates in rainbow order and adds symbols (render.gate_style)
     layout: object = None        # TrackState of ready-made courses (courses.load): flown in turn instead of random ones
+    gap_share: float = 0.0       # gap curriculum: this share of random courses gets cylinder pairs with 1.2-3 m gaps on the
+                                 # straight line of about half their legs (dronerl/gaps.py), at every difficulty
 
 
 @dataclass
@@ -204,11 +206,15 @@ class Track(Course):
         b = torch.arange(0, S, 3, device=dev)
         cy = torch.stack((b + 1, b + 2), 1).flatten()
         gate_pos = torch.where(on[..., None], gate_pos, torch.tensor([0.0, 0.0, -500.0], device=dev))
-        return TrackState(
+        st = TrackState(
             gate_pos=gate_pos, gate_yaw=gate_yaw, cyl_xy=xy[:, cy], cyl_r=cyl_r[:, cy], cyl_h=cyl_h[:, cy], cyl_on=son[:, cy],
             box_pos=torch.cat((xy[:, b], bz[:, b, None]), -1), box_half=half[:, b], box_yaw=(rand(G) * 2 - 1) * math.pi, box_on=son[:, b],
             start_pos=torch.cat((p[:, 0] + 0.3 * (2 * rand(2) - 1), 1.25 + 0.25 * (2 * rand(1) - 1)), 1),
             start_yaw=head[:, 0] + 0.15 * (2 * rand() - 1), n_gates=n, gate_last=last.float())
+        if cfg.gap_share > 0:                   # drawn last, so courses without it are unchanged
+            from .gaps import random_pairs
+            st, _ = random_pairs(st, cfg, cfg.gap_share, self.gen)
+        return st
 
     # ------------------------------------------------------------------ checks
     def goal(self):

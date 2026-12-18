@@ -21,10 +21,14 @@ p.add_argument("--start-difficulty", type=float, default=0.0)
 p.add_argument("--up", type=float, default=0.70, help="success rate needed to raise the difficulty")
 p.add_argument("--eval-every", type=int, default=100)
 p.add_argument("--lr-decay-from", type=int, default=0, help="iteration from which lr_max decays linearly to lr_min")
-p.add_argument("--obst-enc", action="store_true", help="add the shared obstacle encoder")
+p.add_argument("--obst-enc", nargs="?", const="pool", default="", choices=["", "pool", "rel", "pool+rel"],
+               help="obstacle encoder: pool (per-slot, pooled; the flag alone), rel (relational, shared by actor and critic), "
+                    "pool+rel (graft rel onto a pool checkpoint)")
 p.add_argument("--retry", type=float, default=0.0, help="probability of re-flying a failed layout")
 p.add_argument("--final-std", type=float, default=0.0, help="anneal the action std cap to this during lr decay")
 p.add_argument("--critic-warmup", type=int, default=0, help="iterations that train only the critic (use after behaviour cloning)")
+p.add_argument("--lap-weight", type=float, default=0.05, help="checkpoint score = success - this x lap time (long: 2 x s per gate)")
+p.add_argument("--gap-eval", type=int, default=0, help="at each eval also fly this many episodes on the 2 m gap test courses")
 p.add_argument("--max-rss-gb", type=float, default=44)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gates")
@@ -60,7 +64,7 @@ ppo = PPO(env, net, pcfg)
 if a.resume:
     ck = torch.load(a.resume, map_location=a.device, weights_only=False)
     missing = net.load_state_dict(ck["net"], strict=False)
-    assert all(k.startswith("enc_") for k in missing.missing_keys) and not missing.unexpected_keys, missing
+    assert all(k.startswith(("enc_", "rel.")) for k in missing.missing_keys) and not missing.unexpected_keys, missing
     if "opt" in ck and not missing.missing_keys:
         ppo.opt.load_state_dict(ck["opt"])
         ppo.lr = ck["lr"]
@@ -121,7 +125,11 @@ for it in range(1, a.iters + 1):
     if it % a.eval_every == 0 or it == a.iters:
         save(os.path.join(out, "last.pt"), it=it)
         e = evaluate(lambda _, o: net.act_mean(o), 1024, 1.0, a.device, seed=777, env_cfg=ecfg, course_cfg=ccfg, params=qp)    # reported results use other seeds
-        score = e["success_rate"] - 0.05 * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 1 s of lap time is worth 5 points of success
+        score = e["success_rate"] - a.lap_weight * ((e["s_per_gate"] or 5) * 2 if a.long else e["avg_lap_s"] or 10)    # 0.05: 1 s of lap time is worth 5 points
+        if a.gap_eval:
+            from dronerl.gaps import gap_eval
+            g, _ = gap_eval(lambda _, o: net.act_mean(o), 2.0, a.gap_eval, device=a.device, seed=777, params=qp)
+            e["gap2"] = {k: g[k] for k in ("success_rate", "through", "avg_lap_s", "cylinder_crash")}
         print("EVAL d=1", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in e.items()}), "score", round(score, 3), flush=True)
         if score > best:
             best = score

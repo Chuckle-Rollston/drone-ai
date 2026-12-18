@@ -173,3 +173,36 @@
 - Merged worktree-agent-a973c213831c2f7c8 (82504d8): courses from geometry in JSON files with a rule check and pictures (dronerl/courses.py, scripts/make_courses.py, media/courses/), and optional rainbow gates with symbols (`--marks`, off by default). Clean merge; 183 tests pass. teacher_long.pt on seed 11 still gives 87.8%, so nothing changed for existing courses.
 - teacher_long.pt on the seven themed courses (500 episodes each, seed 21, full randomisation; in brackets the half-trained l1a copy the course agent used): sprint 8 gates 93.2% (78), hairpins 14 gates 90.0% (26), zigzag 12 gates 85.6% (51), slalom 10 gates 82.4% (34), stairs 9 gates 78.8% (38), spiral 18 gates 76.6% (49), oval 14 gates 69.2% (51).
 - Not merged yet: the shortest-path reward (waiting for its comparison runs, ~15:00) and tilted/horizontal gates (worktree-agent-ae212113065ec7e23, built on the themed-course branch; its training run t1a is queued after the path runs).
+
+## 2026-12-18 11:30 - camera student with memory (MemStudent), run s2d started (worktree agent-a28e3b679957f2a59)
+- Per-env camera: `Renderer.set_fov` (per-env focal length) and per-env tilt in `fpv_camera_pose`; `Sensors(fov=, tilt=, cam_noise=)` draws
+  them per episode and gives the net the believed values (true + calibration noise). Off by default; checkpoints/student.pt evaluates
+  byte-identically (300 episodes, seed 11, old vs new code).
+- Memory: `Sensors(memory=True)` keeps one frame per second in a per-env ring buffer (11 slots, uint8; 11 not 10 so the "10 s" frame,
+  9.5-10.5 s old, is always still there), cleared only at episode reset. `MemStudent` = old CNN + GRU, plus the cached CNN features of
+  the frames closest to 2, 3, 4, 5 and 10 s ago, each with its exact age, pooled by one attention step with a learned null token and
+  explicit missing flags. Remembered features come from the CNN pass the newest frame gets anyway: no extra CNN work per step.
+  Extra aux targets: gate after next, nearest obstacle vector and clearance. `graft()` starts it from student.pt with zero weights on all
+  new inputs (tested: identical actions).
+- Inference (per 10 ms control step, CNN every other step), M4 Max CPU 1 thread batch 1: old 0.36 ms, new 0.43 ms (CNN 0.71 ms per frame,
+  rest 0.08 ms). 4 threads: 0.26 / 0.31 ms. MPS batch 1: 1.05 / 1.48 ms (launch overhead); MPS batch 1024: 11.8 / 14.0 ms (GPU shared
+  with two PPO runs during the measurement).
+- Cheaper CNN, measured not guessed: same frames (20k train / 10k validation, FOV 90-110, two-gate + long), 4000 steps each, predicting
+  the aux targets from one frame. Validation MSE: base 0.112, slim (16-32-48-64 ch) 0.120 (+7%), depthwise-separable 0.121 (+8%), base
+  initialised from student.pt 0.104. CPU batch-1 frame time: base 0.71 ms, slim 0.48 ms, depthwise 1.78 ms (slower: PyTorch CPU depthwise
+  kernels). Decision: keep the base CNN (most accurate, can be grafted); slim would save only ~0.1 ms per step.
+- teacher_long.pt is poor on the two-gate course (36.6% success, 2000 episodes seed 11) and teacher_vision on long courses (2.2%), so
+  distillation now runs two env groups with their own teachers (`--long-share 0.5 --long-teacher`).
+- Teachers under the new physics options (2000 two-gate / 1000 long episodes, seed 11): latency walk 4 ms + jitter 2 ms: 95.5% / 86.0%
+  (unchanged). tw_range 4-8: 91.5% / 76.9%. tw_range 3-10: 79.1% / 55.1%. Teacher labels on 3:1 and 10:1 airframes would be poor until the
+  teachers are retrained, so s2d uses 4-8.
+- Speed: long-course frames cost 462 ms per 512 envs against 15 ms on the two-gate course (all 12 gates, 24 cylinders and 12 boxes
+  are traced). `Sensors(window=True)` draws only gates next-1..next+2 and the obstacles of those legs: 131 vs 641 ms (tested equal to a
+  full render with the far objects removed). The training unroll now batches everything that does not depend on h; the CNN backward
+  is then the main cost (293 of 524 ms per 64-env chunk).
+- Mistake: first s2d launch (2 epochs, full long-course rendering) ran at 36 s per iteration (~20 h). Stopped after 20 iterations
+  (kept as runs/s2d_aborted in the worktree) and relaunched with the two speed-ups and 1 epoch.
+- s2d: `distill.py --arch mem --graft checkpoints/student.pt --teacher checkpoints/teacher_vision.pt --long --long-share 0.5
+  --long-teacher checkpoints/teacher_long.pt --window --envs 1024 --horizon 100 --chunks 16 --epochs 1 --iters 1500 --lr 2.5e-4 --warm 100
+  --eval-every 150 --eval-episodes 256 --fov 90 110 --tilt 42 48 --cam-noise 2 1 --phys latency_walk=0.004 latency_jitter=0.002 tw_range=4,8`.
+  ~18 s per iteration while two PPO runs share the GPU, ~24 GB (driver 22.8 GB), ETA about 20:00. 205 tests pass.

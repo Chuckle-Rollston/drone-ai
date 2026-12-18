@@ -29,6 +29,10 @@ Gate frame: origin at opening centre, +x = required pass direction: yaw about wo
 horizontal y axis, so tilt +pi/2 is a horizontal gate flown upwards and -pi/2 one flown downwards. `course.to_gate` and
 `course.gate_axes` are the only definition; checks, observations (corners, virtual targets), renderer, map and courses use them.
 With tilt 0 every result is bit for bit that of the yaw-only frame (tests/test_tilt.py against tests/data/tilt0_golden.json).
+A gate within `loop_dist` (5 m) of the previous one is reached by a power loop (the same gate listed twice, or the one beside
+it): "behind" then counts from `loop_overshoot` (8 m), the way back across the plane must pass above the frame, and on the
+side variant the first gate again is a miss. The observation window then uses the gate's own heading; the renderer and the
+map draw a repeated gate once. Gate roll (banking) does not exist: spiral gates are pitched along the climb only.
 ```
 @dataclass CourseState:      # tensors
     gate_pos(N,2,3) gate_yaw(N,2)

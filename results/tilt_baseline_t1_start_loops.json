@@ -1,0 +1,273 @@
+{
+ "runs/t1_start.pt | untilted": {
+  "success": 0.935,
+  "gates": 7.25,
+  "of": 7.510000228881836,
+  "gate_pass": 0.9911141490088858,
+  "s_per_gate": 0.8831544518470764,
+  "fails": {
+   "gate frame": 3,
+   "cylinder": 7,
+   "box": 3
+  },
+  "steep_gates": 0,
+  "steep_passages": 0,
+  "steep_fails": {},
+  "along_steep": null,
+  "along_upright": 16.96,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | tilted 30%": {
+  "success": 0.24,
+  "gates": 3.7149999141693115,
+  "of": 7.989999771118164,
+  "gate_pass": 0.8301675977653631,
+  "s_per_gate": 0.8861151337623596,
+  "fails": {
+   "gate frame": 126,
+   "cylinder": 5,
+   "box": 4,
+   "ground": 4,
+   "missed gate": 10,
+   "backwards": 3
+  },
+  "steep_gates": 322,
+  "steep_passages": 23,
+  "steep_fails": {
+   "gate frame": 115,
+   "cylinder": 4,
+   "ground": 4,
+   "missed gate": 10,
+   "backwards": 3
+  },
+  "along_steep": [
+   3.44,
+   8.97
+  ],
+  "along_upright": 17.34,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | loops 5% spirals 30%": {
+  "success": 0.67,
+  "gates": 5.695000171661377,
+  "of": 7.284999847412109,
+  "gate_pass": 0.9452282157676348,
+  "s_per_gate": 0.8754945397377014,
+  "fails": {
+   "gate frame": 24,
+   "cylinder": 15,
+   "box": 4,
+   "ground": 4,
+   "bounds": 1,
+   "missed gate": 18
+  },
+  "steep_gates": 0,
+  "steep_passages": 0,
+  "steep_fails": {},
+  "along_steep": null,
+  "along_upright": 16.84,
+  "ceiling": 1,
+  "timeouts": 0,
+  "loops": 27,
+  "loops_done": 0,
+  "loop_fails": 23
+ },
+ "runs/t1_start.pt | chimney": {
+  "success": 0.0,
+  "gates": 1.0,
+  "of": 6.0,
+  "gate_pass": 0.5,
+  "s_per_gate": null,
+  "fails": {
+   "gate frame": 22,
+   "cylinder": 22,
+   "missed gate": 6
+  },
+  "steep_gates": 200,
+  "steep_passages": 0,
+  "steep_fails": {
+   "gate frame": 22,
+   "cylinder": 22,
+   "missed gate": 6
+  },
+  "along_steep": null,
+  "along_upright": 17.36,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | dive": {
+  "success": 0.0,
+  "gates": 1.0,
+  "of": 6.0,
+  "gate_pass": 0.5,
+  "s_per_gate": null,
+  "fails": {
+   "gate frame": 21,
+   "cylinder": 29
+  },
+  "steep_gates": 200,
+  "steep_passages": 0,
+  "steep_fails": {
+   "gate frame": 21,
+   "cylinder": 29
+  },
+  "along_steep": null,
+  "along_upright": 17.19,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | stairwell": {
+  "success": 0.0,
+  "gates": 1.0800000429153442,
+  "of": 9.0,
+  "gate_pass": 0.5192307692307693,
+  "s_per_gate": null,
+  "fails": {
+   "gate frame": 50
+  },
+  "steep_gates": 200,
+  "steep_passages": 5,
+  "steep_fails": {
+   "gate frame": 44
+  },
+  "along_steep": [
+   3.33,
+   4.06
+  ],
+  "along_upright": 20.71,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | loop": {
+  "success": 0.0,
+  "gates": 1.1799999475479126,
+  "of": 8.0,
+  "gate_pass": 0.5412844036697247,
+  "s_per_gate": null,
+  "fails": {
+   "gate frame": 50
+  },
+  "steep_gates": 200,
+  "steep_passages": 9,
+  "steep_fails": {
+   "gate frame": 50
+  },
+  "along_steep": [
+   3.17,
+   3.62
+  ],
+  "along_upright": 18.09,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | powerloop": {
+  "success": 0.0,
+  "gates": 2.059999942779541,
+  "of": 8.0,
+  "gate_pass": 0.673202614379085,
+  "s_per_gate": null,
+  "fails": {
+   "cylinder": 1,
+   "ground": 2,
+   "missed gate": 47
+  },
+  "steep_gates": 0,
+  "steep_passages": 0,
+  "steep_fails": {},
+  "along_steep": null,
+  "along_upright": 16.85,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 100,
+  "loops_done": 1,
+  "loop_fails": 50
+ },
+ "runs/t1_start.pt | powerloop_side": {
+  "success": 0.0,
+  "gates": 2.359999895095825,
+  "of": 8.0,
+  "gate_pass": 0.7023809523809523,
+  "s_per_gate": null,
+  "fails": {
+   "gate frame": 20,
+   "cylinder": 3,
+   "ground": 7,
+   "missed gate": 18,
+   "backwards": 2
+  },
+  "steep_gates": 0,
+  "steep_passages": 0,
+  "steep_fails": {},
+  "along_steep": null,
+  "along_upright": 16.24,
+  "ceiling": 2,
+  "timeouts": 0,
+  "loops": 100,
+  "loops_done": 6,
+  "loop_fails": 50
+ },
+ "runs/t1_start.pt | spiral_tight_up": {
+  "success": 0.3,
+  "gates": 8.640000343322754,
+  "of": 12.0,
+  "gate_pass": 0.9250535331905781,
+  "s_per_gate": 0.6439999938011169,
+  "fails": {
+   "gate frame": 28,
+   "cylinder": 3,
+   "missed gate": 4
+  },
+  "steep_gates": 0,
+  "steep_passages": 0,
+  "steep_fails": {},
+  "along_steep": null,
+  "along_upright": 16.04,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ },
+ "runs/t1_start.pt | spiral_tight_down": {
+  "success": 0.2,
+  "gates": 5.099999904632568,
+  "of": 12.0,
+  "gate_pass": 0.864406779661017,
+  "s_per_gate": 0.6398333311080933,
+  "fails": {
+   "gate frame": 36,
+   "cylinder": 2,
+   "missed gate": 2
+  },
+  "steep_gates": 0,
+  "steep_passages": 0,
+  "steep_fails": {},
+  "along_steep": null,
+  "along_upright": 15.86,
+  "ceiling": 0,
+  "timeouts": 0,
+  "loops": 0,
+  "loops_done": 0,
+  "loop_fails": 0
+ }
+}

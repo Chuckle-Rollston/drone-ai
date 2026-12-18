@@ -30,6 +30,8 @@ p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gate
 p.add_argument("--tilt", type=float, default=0.0, help="long courses: share of tilted inner gates to reach (TrackCfg.tilt_share)")
 p.add_argument("--tilt-start", type=float, default=0.0, help="share to start from; it rises by --tilt-step like the difficulty, once that is 1")
 p.add_argument("--tilt-step", type=float, default=0.05)
+p.add_argument("--loops", type=float, default=0.0, help="with --tilt: power-loop share to reach (TrackCfg.loop_share), raised in step with the tilt")
+p.add_argument("--spirals", type=float, default=0.0, help="with --tilt: tight-spiral share to reach (TrackCfg.spiral_share), the same way")
 p.add_argument("--track", nargs="*", default=[], help="override TrackCfg fields, e.g. max_gates=8")
 p.add_argument("--set", nargs="*", default=[], help="override EnvCfg/PPOCfg fields, e.g. r_time=0.02 gamma=0.997")
 a = p.parse_args()
@@ -51,10 +53,18 @@ ccfg = TrackCfg() if a.long else None
 for kv in a.track:
     k, v = kv.split("=")
     setattr(ccfg, k, type(getattr(ccfg, k))(float(v)))
+assert not (a.loops or a.spirals) or a.tilt, "--loops and --spirals ride on the --tilt curriculum"
+
+
+def set_mix(share):                                        # loops and spirals follow the tilted share, as fractions of their targets
+    ccfg.tilt_share = share
+    ccfg.loop_share, ccfg.spiral_share = a.loops * share / a.tilt, a.spirals * share / a.tilt
+
+
 if a.tilt:
     assert a.long, "--tilt needs --long"
-    ccfg.tilt_share = a.tilt_start
-eval_cfg = TrackCfg(**{**vars(ccfg), "tilt_share": a.tilt}) if a.long else None    # selection always on the final mix
+    set_mix(a.tilt_start)
+eval_cfg = TrackCfg(**{**vars(ccfg), "tilt_share": a.tilt, "loop_share": a.loops, "spiral_share": a.spirals}) if a.long else None    # selection always on the final mix
 env = RaceEnv(a.envs, a.device, ecfg, ccfg, seed=a.seed)
 env.set_curriculum(a.start_difficulty)
 env.retry_prob = a.retry
@@ -78,7 +88,7 @@ ppo.obs, ppo.priv = env.observe()
 
 
 def save(path, **kw):
-    torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty, tilt=ccfg.tilt_share if a.long else 0.0,
+    torch.save(dict(net=net.state_dict(), hp=net.hp, opt=ppo.opt.state_dict(), lr=ppo.lr, difficulty=env.max_difficulty, tilt=ccfg.tilt_share if a.long else 0.0, loops=ccfg.loop_share if a.long else 0.0, spirals=ccfg.spiral_share if a.long else 0.0,
                     env_cfg=vars(ecfg), ppo_cfg=vars(pcfg), **kw), path + ".tmp")
     os.replace(path + ".tmp", path)
 
@@ -108,7 +118,7 @@ for it in range(1, a.iters + 1):
             env.set_curriculum(min(1.0, env.max_difficulty + 0.02))
             ema, stepped, batches = None, it, 0    # measure the new level afresh
         elif ema > a.up and a.long and ccfg.tilt_share < a.tilt and batches >= 3:
-            ccfg.tilt_share = min(a.tilt, ccfg.tilt_share + a.tilt_step)
+            set_mix(min(a.tilt, ccfg.tilt_share + a.tilt_step))
             env.renew_bank()
             ema, stepped, batches = None, it, 0
     rss = psutil.Process().memory_info().rss / 1e9

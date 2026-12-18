@@ -270,6 +270,9 @@ def _trace(packed, layout, u, v, pix, geom):
             face = tuple(torch.where(sign, s * torch.where(back, 0.2 * b, torch.where(sym, ink, b)), f) for b, f in zip(base, face))
             ok, t = ok | sign, torch.where(sign, fx, t)
         hit = ok & (t < best)
+        if i:                                                   # a power loop lists its gate twice: draw it once
+            same = (gate_pos[:, i] == gate_pos[:, i - 1]).all(1) & (gate_yaw[:, i] == gate_yaw[:, i - 1]) & (gate_tilt[:, i] == gate_tilt[:, i - 1])
+            hit = hit & ~e(same)
         col = _pick(hit, face, col)
         best = torch.where(hit, t, best)
 

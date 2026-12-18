@@ -20,6 +20,11 @@ crossing is seen exactly once, even when split over two steps. For the gate inde
     - crossing the next gate's plane + to - inside its opening, or
     - leaving completely (sphere clear of the frame depth) backwards through the opening of the gate that
       was just passed. This uses a plane further back than the pass plane, so jitter in a gate is harmless.
+* LOOP: when the next gate stands within ``loop_dist`` of the one just passed (a power loop through the same gate again, or
+  into the gate beside it), the drone has to go past the plane and round, so "behind" only counts beyond ``loop_overshoot``.
+  The way back must go over the top: crossing the plane backwards anywhere lower than the top of the frame (round the side)
+  is a miss. Going over the top instead of through is still a miss by the crossing rule; through the gate just passed again,
+  when the loop leads to the gate beside it, is a miss too.
 * After both gates are passed (next_gate == 2) only crashes are reported.
 
 At most one of passed / missed / crashed is set per env and step; crash beats pass beats miss.
@@ -79,6 +84,8 @@ class CourseCfg:
     # miss rule
     miss_lateral: float = 3.0
     miss_overshoot: float = 2.0
+    loop_dist: float = 5.0       # a gate this close to the previous one is reached by a loop (track.py, courses.py)
+    loop_overshoot: float = 8.0
     # collision sweep: segments are subdivided so that a step of max_step_len is sampled at least this finely.
     # The deepest contact that can slip between samples is sweep_spacing^2 / (8 * drone_radius) = 0.3 mm.
     max_step_len: float = 0.30   # 30 m/s for 10 ms
@@ -292,7 +299,15 @@ class Course:
         back_out = (X[:, :-1, 1] >= off) & (X[:, 1:, 1] < off) & (torch.maximum(yb.abs(), zb.abs()) < inner)
         backwards = (first & ev_back).any(1) | (back_out.any(1) & has_prev)
         reach = (Y[..., 0].square() + Z[..., 0].square()) * lean[:, None, 0].square() < cfg.miss_lateral ** 2
-        behind = ((X[..., 0] > cfg.miss_overshoot) & reach).any(1)
+        loop = has_prev & ((gp[:, 0] - gp[:, 1]).square().sum(-1) < cfg.loop_dist ** 2)
+        over = torch.where(loop, cfg.loop_overshoot, cfg.miss_overshoot)[:, None]
+        behind = ((X[..., 0] > over) & reach).any(1)
+        # a loop into the gate beside the one just passed: through that one again instead is a miss
+        yh, zh = self._at_plane(X[..., 1], Y[..., 1], Z[..., 1], 0.0)
+        again = (X[:, :-1, 1] < 0) & (X[:, 1:, 1] >= 0) & (torch.maximum(yh.abs(), zh.abs()) < inner)
+        behind = behind | (again.any(1) & loop & ((gp[:, 0] - gp[:, 1]).abs().sum(-1) > 0))
+        # a power loop goes over the top: back across the plane beside or under the frame (a turn round the side) is a miss
+        behind = behind | ((down & (zc < outer)).any(1) & loop)
 
         crashed = hit_gate | hit_cyl | hit_box | ground | oob
         passed = passed & ~crashed

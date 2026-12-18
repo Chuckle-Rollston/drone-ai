@@ -114,14 +114,20 @@ class _Map:
             # lifted a little when marked: indigo would vanish on the dark map
             w2, col = cfg.gate_half + cfg.gate_border, rgb([0.25 + 0.75 * v for v in col] if getattr(cfg, "marks", False) else col)
             tilt = float(getattr(course, "gate_tilt", torch.zeros(1, n))[0, i])
-            if tilt == 0:
+            again = i > 0 and bool((course.gate_pos[0, i] == course.gate_pos[0, i - 1]).all() and yaw == course.gate_yaw[0, i - 1])
+            if again:                                                               # power loop through the same gate: a ring, number opposite
+                (x, y), r = self.px(*self._rot(c, yaw, 1.0 * u, 0)), 0.8 * u * self.k * self.ss
+                dr.ellipse([x - r, y - r, x + r, y + r], outline=(250, 250, 250), width=2 * self.ss)
+            elif tilt == 0:
                 a, b = self._rot(c, yaw, 0, w2 * u), self._rot(c, yaw, 0, -w2 * u)
                 dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
             else:                                                                   # footprint: the top edge leans back by sin(tilt)
                 lean = -np.sin(tilt) * w2 * u
                 foot = [self._rot(c, yaw, sz * lean, sy * w2 * u) for sy, sz in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
                 dr.polygon([self.px(*p) for p in foot], outline=col, width=4 * self.ss)
-            if abs(tilt) < np.pi / 4:
+            if again:
+                pass
+            elif abs(tilt) < np.pi / 4:
                 tip = [self._rot(c, yaw, u * x, u * y) for x, y in ((1.3, 0), (0.6, 0.4), (0.6, -0.4))]
                 dr.polygon([self.px(*p) for p in tip], fill=col)                    # required pass direction
             else:                                                                   # up or down through it
@@ -129,6 +135,8 @@ class _Map:
                 dr.polygon([(x, y - sgn * r), (x + 0.9 * r, y + sgn * 0.6 * r), (x - 0.9 * r, y + sgn * 0.6 * r)], fill=(250, 250, 250), outline=col)
             # number on the left of the gate; on a long track on the outside of the turn, away from the flight path
             right = long and 0 < i < n - 1 and float(torch.sin(course.gate_yaw[0, i + 1] - course.gate_yaw[0, i - 1])) > 0
+            right = right if not again else not prev                               # a looped gate: its second number on the other side
+            prev = right
             at = self.px(*self._rot(c, yaw, 0, (w2 + 0.9) * u * (-1 if right else 1)))
             dr.text(at, str(i + 1), fill=col, font=font, anchor="mm")
             if symbol == "finish":                                                  # chequered line across the finish gate
@@ -174,6 +182,8 @@ def top_view(course, cfg, title="", width=900, height=760):
     img = m.draw(0, start[:2].tolist(), course.start_yaw[0])
     z, tilt = course.gate_pos[0, :n, 2], course.gate_tilt[0, :n]
     steep = [f"{int((tilt > 0.785).sum())} flown up", f"{int((tilt < -0.785).sum())} down"] if (tilt.abs() > 0.785).any() else []
+    loops = int(((course.gate_pos[0, 1:n] - course.gate_pos[0, :n - 1]).norm(dim=1) < cfg.loop_dist).sum())
+    steep += [f"{loops} power loop" + "s" * (loops > 1)] if loops else []
     ImageDraw.Draw(img).text((12, 10), f"{title}: {n} gates, {(route[1:] - route[:-1]).norm(dim=1).sum():.0f} m, gate heights {z.min():.1f} to "
                              f"{z.max():.1f} m, {m.grid} m grid" + "".join(", " + x for x in steep), fill=TEXT, font=ImageFont.load_default(width // 55))
     return img

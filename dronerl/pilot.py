@@ -2,7 +2,8 @@
 controller that turns it into stick commands. No learning. It shows that a course can be flown within the drone's limits
 (tilted gates in particular) and makes clips of such flights. policy(env, obs) interface as in policies.py; works with
 dronerl.evaluate (reset() plans one path per env). Best at difficulty 0: it knows nothing of wind or randomised parameters,
-and it ignores obstacles.
+and it ignores obstacles. A power loop (a gate listed twice, or the gate beside it next) is flown as a vertical circle of
+radius loop_r over the gate; there the thrust may point down (inverted at the top) and the heading is held.
 
     pilot = Pilot(v_max=10)
     evaluate(pilot, 4, 0.0, "cpu", course_cfg=track_cfg("media/courses/chimney.json"))
@@ -18,7 +19,7 @@ from .mathutils import quat_to_mat
 
 
 def _catmull_rom(P, k=40):
-    """Centripetal Catmull-Rom curve through the points P (M,3), k samples per segment."""
+    """Centripetal Catmull-Rom curve through the points P (M,3), k samples per segment, and the segment of each sample."""
     P = np.concatenate((2 * P[:1] - P[1:2], P, 2 * P[-1:] - P[-2:-1]))
     out = []
     for i in range(1, len(P) - 2):
@@ -34,17 +35,19 @@ def _catmull_rom(P, k=40):
         b1 = (t2 - t) / (t2 - t0) * a1 + (t - t0) / (t2 - t0) * a2
         b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3
         out.append((t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2)
-    return np.concatenate(out + [P[-2:-1]])
+    return np.concatenate(out + [P[-2:-1]]), np.minimum(np.arange(len(out) * k + 1) // k, len(out) - 1)
 
 
-def plan(points, v_max, a_lat, a_lon, dt=0.01, ds=0.05, up_min=0.35):
-    """Reference position, velocity and acceleration (T,3) and heading (T,) every dt along a smooth curve through points, from
-    rest to rest. Speeds are lowered until the thrust vector a + g never points less than up_min g upwards: a quad cannot pull
-    downwards, so a climb can only be stopped by gravity, i.e. at about 1 g."""
-    c = _catmull_rom(np.asarray(points, dtype=np.float64))
+def plan(points, v_max, a_lat, a_lon, dt=0.01, ds=0.05, up_min=0.35, free=None):
+    """Reference position, velocity and acceleration (T,3), heading (T,) and the free flag (T,) every dt along a smooth curve
+    through points, from rest to rest. Speeds are lowered until the thrust vector a + g never points less than up_min g
+    upwards: a quad cannot pull downwards, so a climb can only be stopped by gravity, i.e. at about 1 g. Not so on segments
+    flagged free (len(points) - 1 flags), the loops: there it flies inverted and holds its heading."""
+    c, seg = _catmull_rom(np.asarray(points, dtype=np.float64))
     s = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))))
     s_new = np.arange(0.0, s[-1], ds)
     c = np.stack([np.interp(s_new, s, c[:, j]) for j in range(3)], 1)
+    fr = np.zeros(len(c), bool) if free is None else np.asarray(free, bool)[seg[np.searchsorted(s, s_new, side="right") - 1]]
     d1, d2 = np.gradient(c, ds, axis=0), np.gradient(np.gradient(c, ds, axis=0), ds, axis=0)
     kappa = np.linalg.norm(np.cross(d1, d2), axis=1) / np.maximum(np.linalg.norm(d1, axis=1) ** 3, 1e-9)
     lim = np.minimum(v_max, np.sqrt(a_lat / np.maximum(kappa, 1e-6)))
@@ -58,7 +61,7 @@ def plan(points, v_max, a_lat, a_lon, dt=0.01, ds=0.05, up_min=0.35):
         for i in range(len(v) - 2, -1, -1):
             v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * a_lon * ds))
         acc = tang * (np.gradient(v * v / 2, ds))[:, None] + curv * (v * v)[:, None]
-        bad = acc[:, 2] + 9.81 < up_min * 9.81
+        bad = (acc[:, 2] + 9.81 < up_min * 9.81) & ~fr
         if not bad.any():
             break
         lim = np.where(np.convolve(bad, np.ones(41), "same") > 0, np.minimum(lim, v) * 0.93, lim)
@@ -66,53 +69,70 @@ def plan(points, v_max, a_lat, a_lon, dt=0.01, ds=0.05, up_min=0.35):
     tt = np.arange(0.0, t[-1], dt)
     p = np.stack([np.interp(tt, t, c[:, j]) for j in range(3)], 1)
     vel = np.gradient(p, dt, axis=0)
+    f = np.interp(tt, t, fr.astype(float)) > 0
     yaw, h, k = np.zeros(len(p)), math.atan2(c[-1, 1] - c[0, 1], c[-1, 0] - c[0, 0]), int(0.6 / dt)
+    near = np.convolve(f, np.ones(2 * k + 1), "same") > 0
     for i in range(len(p)):                                        # where the path goes over the next ~1 s, held when that is straight up
         w = p[min(i + k, len(p) - 1)] - p[max(i - k, 0)]
-        if math.hypot(w[0], w[1]) > 1.0:
+        if math.hypot(w[0], w[1]) > 1.0 and not near[i]:
             h += math.remainder(math.atan2(w[1], w[0]) - h, 2 * math.pi)
         yaw[i] = h
-    return p, vel, np.gradient(vel, dt, axis=0), yaw
+    return p, vel, np.gradient(vel, dt, axis=0), yaw, f
 
 
 class Pilot:
-    def __init__(self, v_max=10.0, a_lat=20.0, a_lon=12.0, through=1.2, kp=16.0, kd=8.0, k_att=10.0):
-        self.v_max, self.a_lat, self.a_lon, self.through = v_max, a_lat, a_lon, through
+    def __init__(self, v_max=10.0, a_lat=20.0, a_lon=12.0, through=1.2, kp=16.0, kd=8.0, k_att=10.0, loop_r=1.8):
+        self.v_max, self.a_lat, self.a_lon, self.through, self.loop_r = v_max, a_lat, a_lon, through, loop_r
         self.kp, self.kd, self.k_att = kp, kd, k_att
 
     def waypoints(self, env, i):
-        """Start, then through each gate straight along its pass direction, then on and stop."""
-        st = env.course.state
+        """Start, then through each gate straight along its pass direction, then on and stop; a loop between a gate and the
+        same (or the neighbouring) gate goes round a vertical circle, as low as the ceiling needs. Also the free flags."""
+        st, cfg = env.course.state, env.course.cfg
         n = int(env.goal[i])
         x = gate_axes(st.gate_yaw[i, :n], st.gate_tilt[i, :n])[0].cpu().numpy()
         c = st.gate_pos[i, :n].cpu().numpy()
-        pts = [st.start_pos[i].cpu().numpy()]
+        pts, free = [st.start_pos[i].cpu().numpy()], []                   # free[j]: the segment from pts[j] to pts[j + 1]
+        add = lambda q, fl: (pts.append(q), free.append(fl))
         for k in range(n):
-            pts += [c[k] - self.through * x[k], c[k], c[k] + self.through * x[k]]
-        return np.array(pts + [c[-1] + 5 * x[-1]])
+            loop = k and np.linalg.norm(c[k] - c[k - 1]) < cfg.loop_dist
+            if loop:
+                r = min(self.loop_r, (cfg.bounds_hi[2] - cfg.drone_radius - 0.4 - c[k - 1][2]) / 2)
+                for f in np.linspace(0.25, 0.75, 5):
+                    add(c[k - 1] + (c[k] - c[k - 1]) * f + r * (np.sin(2 * np.pi * f) * x[k] + (1 - np.cos(2 * np.pi * f)) * np.array([0, 0, 1.0])), True)
+            add(c[k] - self.through * x[k], bool(loop))
+            add(c[k], False)
+            add(c[k] + self.through * x[k], False)
+        add(c[-1] + 5 * x[-1], False)
+        return np.array(pts), free
 
     def reset(self, env):
-        ref = [plan(self.waypoints(env, i), self.v_max, self.a_lat, self.a_lon, env.cfg.dt) for i in range(env.n)]
+        ref = []
+        for i in range(env.n):
+            pts, free = self.waypoints(env, i)
+            ref.append(plan(pts, self.v_max, self.a_lat, self.a_lon, env.cfg.dt, free=free))
         T = max(len(r[0]) for r in ref)
         pad = lambda x, hold: np.concatenate((x, np.repeat(x[-1:] * hold, T - len(x), 0)))
-        self.ref = [torch.tensor(np.stack([pad(r[j], j in (0, 3)) for r in ref]), dtype=torch.float32, device=env.device) for j in range(4)]
+        self.ref = [torch.tensor(np.stack([pad(r[j], j in (0, 3)) for r in ref]), dtype=torch.float32, device=env.device) for j in range(5)]
         self.peak = torch.zeros(env.n, 3, device=env.device)        # thrust (g), speed, tracking error
 
     def __call__(self, env, obs):
         s, g = env.sim, 9.81
         i = env.steps.clamp(max=self.ref[0].shape[1] - 1)
-        p, v, a, yaw = (r[torch.arange(env.n, device=env.device), i] for r in self.ref)
+        p, v, a, yaw, free = (r[torch.arange(env.n, device=env.device), i] for r in self.ref)
         m = s.mass[:, 0]
         # desired acceleration, rough drag compensation, thrust vector
         drag = (0.3 * s.vel + 0.012 * s.vel.norm(dim=1, keepdim=True) * s.vel) / m[:, None]
         f = a + self.kp * (p - s.pos) + self.kd * (v - s.vel) + drag + torch.tensor([0.0, 0.0, g], device=env.device)
-        f = torch.cat((f[:, :2], f[:, 2:].clamp(min=0.3 * g)), 1)               # never ask for thrust that points down: it flips the drone
+        # never ask for thrust that points down (it flips the drone), except in a loop
+        f = torch.cat((f[:, :2], torch.where(free[:, None] > 0, f[:, 2:], f[:, 2:].clamp(min=0.3 * g))), 1)
         R = quat_to_mat(s.quat)
         b3d = f / f.norm(dim=1, keepdim=True).clamp(min=1e-6)
-        b1c = torch.stack((yaw.cos(), yaw.sin(), torch.zeros_like(yaw)), 1)
-        b2d = torch.linalg.cross(b3d, b1c)
-        b2d = b2d / b2d.norm(dim=1, keepdim=True).clamp(min=1e-6)
-        Rd = torch.stack((torch.linalg.cross(b2d, b3d), b2d, b3d), 2)
+        # desired attitude from the lateral axis, which stays clear of the thrust in a loop over the nose
+        b2c = torch.stack((-yaw.sin(), yaw.cos(), torch.zeros_like(yaw)), 1)
+        b1d = torch.linalg.cross(b2c, b3d)
+        b1d = b1d / b1d.norm(dim=1, keepdim=True).clamp(min=1e-6)
+        Rd = torch.stack((b1d, torch.linalg.cross(b3d, b1d), b3d), 2)
         E = 0.5 * (Rd.transpose(1, 2) @ R - R.transpose(1, 2) @ Rd)                  # attitude error, body frame
         rate = -self.k_att * torch.stack((E[:, 2, 1], E[:, 0, 2], 0.3 * E[:, 1, 0]), 1)     # yaw has little authority: gently
         thrust = m * (f * R[:, :, 2]).sum(1)

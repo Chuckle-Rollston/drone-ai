@@ -25,6 +25,9 @@ from .track import Track, TrackCfg, TrackState, gate_z_range
 
 RUN_OFF, RUN_UP = 12.0, 8.0       # m: free space round the gates as in Track._route; start to gate 1
 MAX_TURN = TrackCfg.turn_deg[1]
+TIGHT_LEG, TIGHT_TURN, TIGHT_GAP = 5.0, 100.0, 1.6   # tight legs (spirals): shortest, sharpest turn at either end, 3D clearance
+STACK_GAP = 2.5                                     # m: 3D clearance that also lets ordinary legs pass over each other
+LOOP_RADIUS, LOOP_SIDE = 1.6, (2.4, 4.0)            # m: smallest power loop over a gate; offset of the gate beside it
 
 
 # ------------------------------------------------------------------ shapes: (gates, leg length) -> headings in deg, heights 0..1
@@ -91,9 +94,40 @@ def _loop(n, leg):                                                # up through o
     return [0] + [10 * (-1) ** k for k in range(n - 1)], [0.2 if t >= 0 else 0.3 for t in tilt], tilt
 
 
+def _powerloop(n, leg):                                           # every third gate is flown twice: through, up and over, through again
+    loop = [k >= 2 and k % 3 == 2 and k <= n - 2 for k in range(n)]
+    head = [0] + [12 * (-1) ** (k // 3) for k in range(1, n)]
+    for k in range(n):
+        if loop[k]:
+            head[k] = head[k + 1] = head[k - 1]
+    return dict(head=head, z_m=[1.8] * n, tilt=[0] * n, legs=[0 if l else 12 for l in loop])
+
+
+def _powerloop_side(n, leg):                                      # up and over one gate, down through the one beside it
+    side = [k >= 2 and k % 3 == 2 and k <= n - 2 for k in range(n)]
+    head = [0] + [12 * (-1) ** (k // 3) for k in range(1, n)]
+    for k in range(n):                                            # the step to the neighbour is sideways, to the left; no turn across
+        if side[k]:
+            head[k], head[k + 1] = head[k - 1] + 90, head[k - 1]
+    return dict(head=head, z_m=[1.8] * n, tilt=[0] * n, legs=[3.0 * 12 / 12 if s else 12 for s in side])
+
+
+def _spiral_tight(n, leg, climb):                                 # run-up, entry gate, n - 3 gates round a 5 m circle, exit to the finish
+    m, cfg = n - 3, TrackCfg()
+    step, dz = cfg.spiral_step_deg, 1.8 * cfg.spiral_step_deg / 360           # 1.8 m a turn: two full turns below the ceiling
+    chord = 2 * cfg.spiral_radius * math.sin(math.radians(step) / 2)
+    head = [0, 0] + [step / 2 + step * k for k in range(m)] + [step * m - 90]    # out of the circle straight away from its centre
+    z = [1.4 + dz * k for k in range(m + 1)]
+    z, ends = (z, [1.4, 4.0]) if climb else (z[::-1], [3.6, 1.4])
+    tilt = math.degrees(math.atan2(dz, chord)) * (1 if climb else -1)
+    return dict(head=head, z_m=[ends[0]] + z + [ends[1]], tilt=[0, 0] + [tilt] * m + [0], legs=[8, 12] + [chord * 12 / leg] * m + [14])
+
+
 SHAPES = dict(slalom=(_slalom, 10), zigzag=(_zigzag, 12), oval=(_oval, 14), spiral=(_spiral, 18), hairpins=(_hairpins, 14),
               stairs=(_stairs, 9), sprint=(_sprint, 8),
-              chimney=(_chimney, 6), dive=(_dive, 6), stairwell=(_stairwell, 9), loop=(_loop, 8))     # with the default number of gates
+              chimney=(_chimney, 6), dive=(_dive, 6), stairwell=(_stairwell, 9), loop=(_loop, 8),
+              powerloop=(_powerloop, 8), powerloop_side=(_powerloop_side, 8),
+              spiral_tight_up=(lambda n, leg: _spiral_tight(n, leg, True), 12), spiral_tight_down=(lambda n, leg: _spiral_tight(n, leg, False), 12))     # with the default number of gates
 
 
 class _Fixed(Track):
@@ -103,7 +137,7 @@ class _Fixed(Track):
         self.route = route
         super().__init__(1, "cpu", cfg, seed)
 
-    def _route(self, d, n_gates, tries=0):
+    def _route(self, d, n_gates, *_):
         return torch.ones(1, dtype=torch.bool), self.route
 
 
@@ -115,17 +149,27 @@ def make(shape, gates=0, leg=12.0, obstacles=0.5, seed=0) -> TrackState:
     if seed:
         r = random.Random(seed)
         leg, side, lift = leg * r.uniform(0.9, 1.1), r.choice((1, -1)), r.uniform(-0.15, 0.15)
-    head, z, *tilt = f(n, leg)
-    tilt = torch.deg2rad(torch.tensor(tilt[0] if tilt else [0.0] * n, dtype=torch.float32))
+    spec = f(n, leg)
+    if isinstance(spec, dict):                                    # heights in metres, own leg lengths (loops, spirals)
+        n, head, tilt, legs = len(spec["head"]), spec["head"], spec["tilt"], [RUN_UP] + [x * leg / 12 for x in spec["legs"][1:]]
+    else:
+        head, z, *tilt = spec
+        tilt, legs = tilt[0] if tilt else [0.0] * n, [RUN_UP] + [leg] * (n - 1)
+    tilt = torch.deg2rad(torch.tensor(tilt, dtype=torch.float32))
     h = torch.deg2rad(torch.tensor(head, dtype=torch.float32)) * side
-    step = torch.stack((h.cos(), h.sin()), 1) * torch.tensor([RUN_UP] + [leg] * (n - 1))[:, None]
+    L = torch.tensor(legs, dtype=torch.float32)
+    step = torch.stack((h.cos(), h.sin()), 1) * L[:, None]
     p = torch.cat((torch.zeros(1, 2), step.cumsum(0)))
     p = p - (p.amin(0) + p.amax(0)) / 2
     cfg = TrackCfg(fixed_gates=n, yaw_jitter_deg=(0.0, 0.0))
     lo, hi = gate_z_range(cfg, tilt)
-    z = lo + (hi - lo) * (torch.tensor(z, dtype=torch.float32) + lift).clamp(0, 1)
+    z = torch.tensor(spec["z_m"]) if isinstance(spec, dict) else lo + (hi - lo) * (torch.tensor(z, dtype=torch.float32) + lift).clamp(0, 1)
     t = torch.linspace(0, 1, Track.LEG_POINTS)[:, None]
-    route = dict(p=p[None], head=h[None], z=z[None], pts=(p[:-1, None] + t * step[:, None])[None], tilt=tilt[None])
+    kind = torch.where(L < cfg.loop_dist, 1, torch.where(L < cfg.leg_min[1] - 0.01, 2, 0))[None]   # power loops, tight legs
+    kind[:, 0] = 0
+    route = dict(p=p[None], head=h[None], z=z.float()[None], pts=(p[:-1, None] + t * step[:, None])[None], tilt=tilt[None])
+    if kind.any():
+        route["kind"] = kind
     return _Fixed(route, cfg, seed).sample(torch.tensor([obstacles]))
 
 
@@ -157,35 +201,63 @@ def problems(st: TrackState, cfg: TrackCfg | None = None, i=0) -> list[str]:
     for k in range(n):
         need(deg[k].abs() <= 90.1, f"gate {k + 1} tilted by {deg[k]:.0f} deg, allowed -90 to 90")
         need(k not in (0, n - 1) or deg[k].abs() <= 0.1, f"gate {k + 1} is tilted; the first gate and the finish must be upright")
-    zlo, zhi = gate_z_range(cfg, tilt)
-    for k in range(n):
-        need(zlo[k] - eps <= g[k, 2] <= zhi[k] + eps, f"gate {k + 1} at height {g[k, 2]:.2f} m, allowed {zlo[k]:.2f} to {zhi[k]:.2f} for its tilt of {deg[k]:.0f} deg")
-    need(1.0 - eps <= st.start_pos[i, 2] <= 1.5 + eps, f"start at height {st.start_pos[i, 2]:.2f} m, allowed 1.0 to 1.5")
-    # legs and turns. The start may be up to 0.45 m off the point the run-up was planned from.
+    # legs. A gate within loop_dist of the one before is reached by a power loop: the same gate again, or the one beside it.
+    # Such loop legs are left out of the leg rules; legs shorter than leg_min (5 m at least) are "tight", as in a tight spiral:
+    # they may turn up to TIGHT_TURN and keep only TIGHT_GAP of 3D clearance to other legs (gentle climbs keep turns apart).
     d = p[1:] - p[:-1]
     L, h = d.norm(dim=1), torch.atan2(d[:, 1], d[:, 0])
+    loop = [k > 0 and float((g[k] - g[k - 1]).norm()) < cfg.loop_dist for k in range(n)]
+    real = [k for k in range(n) if not loop[k]]
+    tight = [k > 0 and not loop[k] and float(L[k]) < cfg.leg_min[1] - eps for k in range(n)]
     off = lambda a, b: float(torch.rad2deg(torch.atan2(torch.sin(a - b), torch.cos(a - b)).abs()))
+    zlo, zhi = gate_z_range(cfg, tilt)
+    for k in range(n):
+        top = max(float(zhi[k]), cfg.spiral_z_hi) if tight[k] or (k + 1 < n and tight[k + 1]) else float(zhi[k])
+        need(zlo[k] - eps <= g[k, 2] <= top + eps, f"gate {k + 1} at height {g[k, 2]:.2f} m, allowed {zlo[k]:.2f} to {top:.2f} for its tilt of {deg[k]:.0f} deg")
+    need(1.0 - eps <= st.start_pos[i, 2] <= 1.5 + eps, f"start at height {st.start_pos[i, 2]:.2f} m, allowed 1.0 to 1.5")
+    for k in (k for k in range(n) if loop[k]):
+        rel = g[k] - g[k - 1]
+        x, y = float(rel[0] * yaw[k - 1].cos() + rel[1] * yaw[k - 1].sin()), float(rel[1] * yaw[k - 1].cos() - rel[0] * yaw[k - 1].sin())
+        what = f"power loop from gate {k} to gate {k + 1}"
+        need(not loop[k - 1], f"{what} follows another loop")
+        need(deg[k].abs() <= 0.1 and deg[k - 1].abs() <= 0.1 and off(yaw[k], yaw[k - 1]) <= 1.0, f"{what}: both gates must be upright and face the same way")
+        need(abs(x) <= 0.3 and abs(float(rel[2])) <= 0.3 and (abs(y) <= 0.05 or LOOP_SIDE[0] <= abs(y) <= LOOP_SIDE[1]),
+             f"{what}: the second gate must be the same one or stand {LOOP_SIDE[0]} to {LOOP_SIDE[1]} m beside it")
+        need(float(g[k, 2]) + 2 * LOOP_RADIUS + cfg.drone_radius + 0.3 <= cfg.bounds_hi[2], f"{what}: no room for a {LOOP_RADIUS} m loop under the ceiling")
+    # The start may be up to 0.45 m off the point the run-up was planned from.
     need(6.0 <= L[0] <= 10.0, f"{L[0]:.1f} m from start to gate 1, allowed 6 to 10")
     need(off(st.start_yaw[i].cpu(), h[0]) <= 20, "the start does not face gate 1")
-    for k in range(1, n):
-        need(cfg.leg_min[1] - eps <= L[k] <= cfg.leg_max[1] + eps, f"gates {k} and {k + 1} are {L[k]:.1f} m apart, allowed {cfg.leg_min[1]:.0f} to {cfg.leg_max[1]:.0f}")
-        turn = off(h[k], h[k - 1])
-        need(turn <= MAX_TURN + (6 if k == 1 else 0.1), f"turn of {turn:.0f} deg at gate {k}, allowed {MAX_TURN:.0f}")
+    for a, b in zip(real, real[1:]):
+        need((TIGHT_LEG if tight[b] else cfg.leg_min[1]) - eps <= L[b] <= cfg.leg_max[1] + eps,
+             f"gates {b} and {b + 1} are {L[b]:.1f} m apart, allowed {TIGHT_LEG:.0f} (tight) or {cfg.leg_min[1]:.0f} to {cfg.leg_max[1]:.0f}")
+        lim = TIGHT_TURN if tight[a] or tight[b] else MAX_TURN
+        turn = off(h[b], h[a])
+        need(turn <= lim + (6 if a == 0 else 0.1), f"turn of {turn:.0f} deg at gate {b}, allowed {lim:.0f}")
     for k in range(n):
-        need(max(off(yaw[k], h[k]), off(yaw[k], h[min(k + 1, n - 1)])) <= MAX_TURN / 2 + cfg.yaw_jitter_deg[1] + (3 if k == 0 else 0.1),
+        a = max(j for j in real if j <= k)
+        b = min([j for j in real if j > k] or [a])
+        lim = TIGHT_TURN if tight[a] or tight[b] else MAX_TURN
+        need(max(off(yaw[k], h[a]), off(yaw[k], h[b])) <= lim / 2 + cfg.yaw_jitter_deg[1] + (3 if k == 0 else 0.1),
              f"gate {k + 1} does not face along the course")
     t = torch.linspace(0, 1, Track.LEG_POINTS, dtype=torch.float64)[:, None]
-    pts = p[:-1, None] + t * d[:, None]
-    for a in range(n):
-        for b in range(a + 2, n):
-            gap = torch.cdist(pts[a], pts[b]).min()
-            need(gap >= cfg.leg_clear - (0.45 if a == 0 else eps), f"the legs to gates {a + 1} and {b + 1} come within {gap:.1f} m, allowed {cfg.leg_clear:.0f}")
+    p3 = torch.cat((st.start_pos[i:i + 1].cpu().double(), g))
+    pts, pts3 = p[:-1, None] + t * d[:, None], p3[:-1, None] + t * (p3[1:] - p3[:-1])[:, None]
+    for ia, a in enumerate(real):
+        for b in real[ia + 2:]:
+            if tight[a] or tight[b]:
+                gap = torch.cdist(pts3[a], pts3[b]).min()
+                need(gap >= TIGHT_GAP - eps, f"the legs to gates {a + 1} and {b + 1} come within {gap:.1f} m, allowed {TIGHT_GAP}")
+            else:                       # in plan, unless one passes well above the other next to a spiral (out of it over the way in)
+                gap = torch.cdist(pts[a], pts[b]).min()
+                stack = any(tight[max(a - 1, 0):a + 2]) and any(tight[max(b - 1, 0):b + 2])
+                need(gap >= cfg.leg_clear - (0.45 if a == 0 else eps) or (stack and torch.cdist(pts3[a], pts3[b]).min() >= STACK_GAP),
+                     f"the legs to gates {a + 1} and {b + 1} come within {gap:.1f} m, allowed {cfg.leg_clear:.0f} (or {STACK_GAP} m above each other)")
     # obstacles
     frame = cfg.gate_half + cfg.gate_border + cfg.min_gap
     fine = p[:-1, None] + torch.linspace(0, 1, 50, dtype=torch.float64)[:, None] * d[:, None]
     for j, (q, r, l) in enumerate(zip(xy, R, leg.tolist())):
-        if l >= n:
-            out.append(f"{name[j]} belongs to leg {l + 1} of {n}")
+        if l >= n or loop[l]:
+            out.append(f"{name[j]} belongs to leg {l + 1} of {n}" if l >= n else f"{name[j]} stands on the power loop to gate {l + 1}")
             continue
         need(((q - r >= lo) & (q + r <= hi)).all(), f"{name[j]} is outside the arena")
         need((q - p[0]).norm() >= r + cfg.start_clear - 0.45, f"{name[j]} is too close to the start")
@@ -198,7 +270,7 @@ def problems(st: TrackState, cfg: TrackCfg | None = None, i=0) -> list[str]:
             out.append(f"{name[j]} blocks the corridor of gate {k + 1}")
         near = (fine - q).norm(dim=-1).amin(1)
         need(near[l] <= 4.5, f"{name[j]} stands {near[l]:.1f} m from its own leg {l + 1}")
-        for k in range(n):
+        for k in real:
             need(k == l or near[k] >= r + 1.7 - (0.45 if k == 0 else 0.15), f"{name[j]} is in the way of leg {k + 1}")
         for m in range(j):
             need((q - xy[m]).norm() >= r + R[m] + cfg.min_gap - eps, f"{name[j]} and {name[m]} are too close together")

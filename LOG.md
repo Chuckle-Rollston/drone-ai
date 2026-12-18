@@ -187,3 +187,8 @@
 - Owner's M1 Max (32-core GPU, 64 GB, macOS 27.3), `charles@Noahs-MacBook-Pro.local`, key auth added by the owner. Possibly shared with another user: everything stays in ~/drone-ai-remote.
 - ~/drone-ai-remote/student = `git archive` of the student branch worktree-agent-a28e3b679957f2a59 (dfe5674, no mp4/gif), uv + CPython 3.12.11 copied from this Mac, venv from requirements.txt (torch 2.15, MPS). 212 tests pass. teacher_long 512 long eps seed 11: 86.5% (same as the M1 Pro; Mac Studio 86.7%).
 - Use: the numbered-gate counter student s2e, so it need not wait for s2d to finish here (~21:00). Handed to the student agent.
+
+## 2026-12-18 14:40 - s2d stopped (owner's decision)
+- Stopped s2d (student agent's worktree, PID 81630) at iteration ~475 of 1500, after 3 h. Training figures: two-gate 59-61%, long 14-17%; its last held-out check (iteration 300) was 39.5% two-gate against ~57% for student.pt under the same randomisation, and 3.9% on long courses. best.pt (14:10) and last.pt are kept in its runs/s2d.
+- Reasons: it trailed student.pt; it distils teacher_long, which never threads gaps, so it would copy that habit; and it held ~24 GB and a GPU share needed by the gap-fix runs (l1g, l1h). s2e (numbered gates + counter) continues on the M1 Max from student.pt.
+- Decision: the next student is distilled only from a teacher that passes the gap test.

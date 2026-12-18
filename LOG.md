@@ -284,3 +284,8 @@
   is then the planner's route, and the network only has to follow it, which needs no jump over a valley: drifting off the
   route into a pole is punished gradually. Resume runs/l1h/graft.pt (= l1g's graft of teacher_long), 800 iterations,
   mid_start 0.2, otherwise as l1g without --reset-std.
+
+## 2026-12-18 14:25 - l1g stopped at ~235
+- l1g iteration 200: eval 50.5%, gap test 2 m 0.4% through with 23% cylinder crashes. Worse at every check; stopped (PID 98626).
+  The route input alone did not make the network use it against its obstacle reflex.
+- l1h at iteration 60: training success 23% (blind start), per gate 0.76 -> 0.79; slow but rising.

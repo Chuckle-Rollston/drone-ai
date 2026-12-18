@@ -223,3 +223,15 @@
 - Started l1d 12:00 (PID 86337) alongside p1, l1b and s2d: resume teacher_long.pt, `--long --iters 1000 --obst-enc --start-difficulty 1.0
   --up 0.6 --critic-warmup 20 --lr-decay-from 300 --final-std 0.1 --retry 0.5 --lap-weight 0.1 --gap-eval 256 --max-rss-gb 20
   --track gap_share=0.15 --set gamma=0.998 r_crash=30 k_view=0.15 k_xt=0.03 xt_free=1.0`. Default physics (as teacher_long). ~7.5 s/iteration, ETA ~14:10.
+
+## 2026-12-18 12:17 - l1d stopped at iteration ~125, l1e started (cross-track reward + mid-course starts)
+- l1d iteration 100 (k_xt alone): full-difficulty eval 74.7% (teacher_long ~86%), gap test 2 m: 0.0% through. Random hard courses
+  (256, seed 11): through 0.3% (unchanged), flown/shortest 1.128 (teacher_long 1.146), cylinder crashes up (33 of 71 failures).
+  So the dense penalty only pulls the detour tighter round the outside of the pair: going from "round" to "through" cannot happen
+  by small changes, because every path in between runs into the obstacle. The decision must be made upstream, and the policy
+  never sees what happens between the poles.
+- Mistake in the plan: a dense cross-track term alone could not have worked, for that reason. Stopped l1d (PID 86337) at ~12:16.
+- New `mid_start` (EnvCfg, off by default): a share of training resets start in flight on the reference route of a random leg
+  after the first, 5-60% along it, at 6-14 m/s, with earlier gates counted as passed. The policy then experiences lines between
+  obstacles and the critic learns their value. Training statistics (lap, success) include these shorter episodes; evaluation does not.
+- Started l1e 12:17 (PID 88832): as l1d plus `mid_start=0.3`. ETA ~15:00.

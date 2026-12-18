@@ -1,0 +1,113 @@
+{
+ "ckpt": "/private/tmp/claude-501/s/174819455354/scratchpad/gapvid/ckpt/l1f_it100.pt",
+ "it": 100,
+ "gap": {
+  "1.2_v0": {
+   "success": 0.96875,
+   "crash": 0.03125,
+   "cyl_crash": 0.00390625,
+   "pairs": 1258,
+   "through": 0.0,
+   "lap": 4.384636878967285,
+   "succ_through_hist": {
+    "0": 248
+   }
+  },
+  "1.2_all": {
+   "success": 0.97265625,
+   "crash": 0.02734375,
+   "cyl_crash": 0.0078125,
+   "pairs": 1266,
+   "through": 0.0,
+   "lap": 4.348956108093262,
+   "succ_through_hist": {
+    "0": 249
+   }
+  },
+  "1.5_v0": {
+   "success": 0.96875,
+   "crash": 0.03125,
+   "cyl_crash": 0.0,
+   "pairs": 1259,
+   "through": 0.0,
+   "lap": 4.425241947174072,
+   "succ_through_hist": {
+    "0": 248
+   }
+  },
+  "1.5_all": {
+   "success": 0.98046875,
+   "crash": 0.01953125,
+   "cyl_crash": 0.00390625,
+   "pairs": 1265,
+   "through": 0.0,
+   "lap": 4.408167362213135,
+   "succ_through_hist": {
+    "0": 251
+   }
+  },
+  "2_v0": {
+   "success": 0.9765625,
+   "crash": 0.0234375,
+   "cyl_crash": 0.0078125,
+   "pairs": 1264,
+   "through": 0.0,
+   "lap": 4.523599624633789,
+   "succ_through_hist": {
+    "0": 250
+   },
+   "videos": [
+    {
+     "file": "l1f_it100_gap2m_around.mp4",
+     "episode": 89,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.519999980926514
+    }
+   ]
+  },
+  "2_all": {
+   "success": 0.9609375,
+   "crash": 0.0390625,
+   "cyl_crash": 0.01953125,
+   "pairs": 1254,
+   "through": 0.0,
+   "lap": 4.518779754638672,
+   "succ_through_hist": {
+    "0": 246
+   }
+  },
+  "3_v0": {
+   "success": 0.95703125,
+   "crash": 0.04296875,
+   "cyl_crash": 0.0234375,
+   "pairs": 1256,
+   "through": 0.0,
+   "lap": 4.819591522216797,
+   "succ_through_hist": {
+    "0": 245
+   }
+  },
+  "3_all": {
+   "success": 0.9296875,
+   "crash": 0.0703125,
+   "cyl_crash": 0.046875,
+   "pairs": 1233,
+   "through": 0.0,
+   "lap": 4.769579887390137,
+   "succ_through_hist": {
+    "0": 238
+   }
+  }
+ },
+ "long": {
+  "24": {
+   "success": 0.42,
+   "crash": 0.57,
+   "pairs": 1079,
+   "through": 0.006487488415199258,
+   "lap": 21.408334732055664
+  }
+ }
+}

@@ -1,0 +1,128 @@
+{
+ "ckpt": "ckpt/l1h_it300.pt",
+ "it": 300,
+ "gap": {
+  "1.2_v0": {
+   "success": 0.0,
+   "crash": 1.0,
+   "cyl_crash": 1.0,
+   "pairs": 17,
+   "through": 0.4117647058823529,
+   "lap": null,
+   "succ_through_hist": {}
+  },
+  "1.2_all": {
+   "success": 0.0234375,
+   "crash": 0.9765625,
+   "cyl_crash": 0.94921875,
+   "pairs": 164,
+   "through": 0.5182926829268293,
+   "lap": 4.803333282470703,
+   "succ_through_hist": {
+    "0": 5,
+    "1": 1
+   }
+  },
+  "1.5_v0": {
+   "success": 0.0,
+   "crash": 1.0,
+   "cyl_crash": 1.0,
+   "pairs": 22,
+   "through": 0.7272727272727273,
+   "lap": null,
+   "succ_through_hist": {}
+  },
+  "1.5_all": {
+   "success": 0.03125,
+   "crash": 0.96875,
+   "cyl_crash": 0.95703125,
+   "pairs": 175,
+   "through": 0.6171428571428571,
+   "lap": 4.646249771118164,
+   "succ_through_hist": {
+    "0": 5,
+    "1": 2,
+    "3": 1
+   }
+  },
+  "2_v0": {
+   "success": 0.0078125,
+   "crash": 0.9921875,
+   "cyl_crash": 0.9921875,
+   "pairs": 115,
+   "through": 0.9826086956521739,
+   "lap": 3.5799999237060547,
+   "succ_through_hist": {
+    "5": 2
+   },
+   "videos": [
+    {
+     "file": "l1h_it300_gap2m_through.mp4",
+     "episode": 30,
+     "kind": "median",
+     "through": 5,
+     "of": 5,
+     "lap": 3.679999828338623
+    }
+   ]
+  },
+  "2_all": {
+   "success": 0.03515625,
+   "crash": 0.96484375,
+   "cyl_crash": 0.94921875,
+   "pairs": 208,
+   "through": 0.7980769230769231,
+   "lap": 4.5255560874938965,
+   "succ_through_hist": {
+    "0": 3,
+    "1": 3,
+    "3": 2,
+    "4": 1
+   }
+  },
+  "3_v0": {
+   "success": 0.34375,
+   "crash": 0.65625,
+   "cyl_crash": 0.5859375,
+   "pairs": 779,
+   "through": 0.9961489088575096,
+   "lap": 3.667159080505371,
+   "succ_through_hist": {
+    "4": 3,
+    "5": 85
+   },
+   "videos": [
+    {
+     "file": "l1h_it300_gap3m_through.mp4",
+     "episode": 10,
+     "kind": "median",
+     "through": 5,
+     "of": 5,
+     "lap": 3.6399998664855957
+    }
+   ]
+  },
+  "3_all": {
+   "success": 0.1640625,
+   "crash": 0.8359375,
+   "cyl_crash": 0.80859375,
+   "pairs": 576,
+   "through": 0.9444444444444444,
+   "lap": 3.714761734008789,
+   "succ_through_hist": {
+    "3": 6,
+    "4": 5,
+    "5": 31
+   }
+  }
+ },
+ "long": {
+  "24": {
+   "success": 0.0,
+   "crash": 1.0,
+   "pairs": 260,
+   "through": 0.14615384615384616,
+   "lap": null
+  }
+ }
+}

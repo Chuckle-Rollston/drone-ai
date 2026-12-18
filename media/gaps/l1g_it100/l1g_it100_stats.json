@@ -1,0 +1,115 @@
+{
+ "ckpt": "ckpt/l1g_it100.pt",
+ "it": 100,
+ "gap": {
+  "1.2_v0": {
+   "success": 0.78125,
+   "crash": 0.21875,
+   "cyl_crash": 0.07421875,
+   "pairs": 1129,
+   "through": 0.0,
+   "lap": 4.381199836730957,
+   "succ_through_hist": {
+    "0": 200
+   }
+  },
+  "1.2_all": {
+   "success": 0.83203125,
+   "crash": 0.16796875,
+   "cyl_crash": 0.078125,
+   "pairs": 1158,
+   "through": 0.0,
+   "lap": 4.315539836883545,
+   "succ_through_hist": {
+    "0": 213
+   }
+  },
+  "1.5_v0": {
+   "success": 0.74609375,
+   "crash": 0.25390625,
+   "cyl_crash": 0.08984375,
+   "pairs": 1105,
+   "through": 0.0,
+   "lap": 4.453455924987793,
+   "succ_through_hist": {
+    "0": 191
+   }
+  },
+  "1.5_all": {
+   "success": 0.80859375,
+   "crash": 0.19140625,
+   "cyl_crash": 0.09765625,
+   "pairs": 1146,
+   "through": 0.0,
+   "lap": 4.387197971343994,
+   "succ_through_hist": {
+    "0": 207
+   }
+  },
+  "2_v0": {
+   "success": 0.703125,
+   "crash": 0.296875,
+   "cyl_crash": 0.08984375,
+   "pairs": 1085,
+   "through": 0.0,
+   "lap": 4.589722156524658,
+   "succ_through_hist": {
+    "0": 180
+   },
+   "videos": [
+    {
+     "file": "l1g_it100_gap2m_around.mp4",
+     "episode": 49,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.559999942779541
+    }
+   ]
+  },
+  "2_all": {
+   "success": 0.796875,
+   "crash": 0.203125,
+   "cyl_crash": 0.09765625,
+   "pairs": 1122,
+   "through": 0.0,
+   "lap": 4.515931606292725,
+   "succ_through_hist": {
+    "0": 204
+   }
+  },
+  "3_v0": {
+   "success": 0.73046875,
+   "crash": 0.26953125,
+   "cyl_crash": 0.05078125,
+   "pairs": 1110,
+   "through": 0.0009009009009009009,
+   "lap": 4.902298927307129,
+   "succ_through_hist": {
+    "0": 186,
+    "1": 1
+   }
+  },
+  "3_all": {
+   "success": 0.7109375,
+   "crash": 0.2890625,
+   "cyl_crash": 0.17578125,
+   "pairs": 1091,
+   "through": 0.0009165902841429881,
+   "lap": 4.864066123962402,
+   "succ_through_hist": {
+    "0": 181,
+    "1": 1
+   }
+  }
+ },
+ "long": {
+  "24": {
+   "success": 0.13,
+   "crash": 0.87,
+   "pairs": 786,
+   "through": 0.010178117048346057,
+   "lap": 22.220767974853516
+  }
+ }
+}

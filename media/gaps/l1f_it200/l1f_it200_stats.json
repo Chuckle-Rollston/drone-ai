@@ -1,0 +1,114 @@
+{
+ "ckpt": "ckpt/l1f_it200.pt",
+ "it": 200,
+ "gap": {
+  "1.2_v0": {
+   "success": 0.9375,
+   "crash": 0.0625,
+   "cyl_crash": 0.0078125,
+   "pairs": 1237,
+   "through": 0.0,
+   "lap": 4.253000259399414,
+   "succ_through_hist": {
+    "0": 240
+   }
+  },
+  "1.2_all": {
+   "success": 0.921875,
+   "crash": 0.078125,
+   "cyl_crash": 0.02734375,
+   "pairs": 1228,
+   "through": 0.0,
+   "lap": 4.234109878540039,
+   "succ_through_hist": {
+    "0": 236
+   }
+  },
+  "1.5_v0": {
+   "success": 0.9296875,
+   "crash": 0.0703125,
+   "cyl_crash": 0.0078125,
+   "pairs": 1232,
+   "through": 0.0,
+   "lap": 4.320462226867676,
+   "succ_through_hist": {
+    "0": 238
+   }
+  },
+  "1.5_all": {
+   "success": 0.8984375,
+   "crash": 0.1015625,
+   "cyl_crash": 0.0625,
+   "pairs": 1208,
+   "through": 0.0,
+   "lap": 4.311522006988525,
+   "succ_through_hist": {
+    "0": 230
+   }
+  },
+  "2_v0": {
+   "success": 0.8828125,
+   "crash": 0.1171875,
+   "cyl_crash": 0.05078125,
+   "pairs": 1204,
+   "through": 0.0,
+   "lap": 4.458672046661377,
+   "succ_through_hist": {
+    "0": 226
+   },
+   "videos": [
+    {
+     "file": "l1f_it200_gap2m_around.mp4",
+     "episode": 164,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.449999809265137
+    }
+   ]
+  },
+  "2_all": {
+   "success": 0.85546875,
+   "crash": 0.14453125,
+   "cyl_crash": 0.109375,
+   "pairs": 1186,
+   "through": 0.0,
+   "lap": 4.437899589538574,
+   "succ_through_hist": {
+    "0": 219
+   }
+  },
+  "3_v0": {
+   "success": 0.66015625,
+   "crash": 0.33984375,
+   "cyl_crash": 0.21484375,
+   "pairs": 1091,
+   "through": 0.0,
+   "lap": 4.812129974365234,
+   "succ_through_hist": {
+    "0": 169
+   }
+  },
+  "3_all": {
+   "success": 0.6640625,
+   "crash": 0.3359375,
+   "cyl_crash": 0.27734375,
+   "pairs": 1051,
+   "through": 0.0009514747859181732,
+   "lap": 4.770352840423584,
+   "succ_through_hist": {
+    "0": 169,
+    "1": 1
+   }
+  }
+ },
+ "long": {
+  "24": {
+   "success": 0.33,
+   "crash": 0.67,
+   "pairs": 951,
+   "through": 0.008412197686645636,
+   "lap": 21.817272186279297
+  }
+ }
+}

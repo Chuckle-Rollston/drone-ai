@@ -1,0 +1,65 @@
+gate z [2.0399999618530273, 2.0399999618530273, 2.0399999618530273, 2.0399999618530273, 2.0399999618530273, 2.0399999618530273]
+runs/s2r/ckpt_00100.pt succ 0.467
+  gate1 6.0 m before: dz -0.06 m  vz +0.25  speed 23.6
+  gate1 3.0 m before: dz -0.02 m  vz +0.23  speed 24.3
+  gate1 0.5 m before: dz -0.01 m  vz +0.01  speed 24.6
+  gate2 6.0 m before: dz -0.03 m  vz -0.11  speed 25.0
+  gate2 3.0 m before: dz -0.04 m  vz -0.00  speed 25.2
+  gate2 0.5 m before: dz -0.04 m  vz +0.06  speed 25.2
+  gate3 6.0 m before: dz -0.06 m  vz +0.07  speed 25.2
+  gate3 3.0 m before: dz -0.04 m  vz +0.27  speed 25.2
+  gate3 0.5 m before: dz -0.01 m  vz +0.34  speed 25.0
+  gate4 6.0 m before: dz +0.04 m  vz -0.11  speed 24.5
+  gate4 3.0 m before: dz +0.03 m  vz -0.15  speed 24.4
+  gate4 0.5 m before: dz +0.03 m  vz +0.06  speed 24.4
+  gate5 6.0 m before: dz +0.00 m  vz -0.35  speed 24.4
+  gate5 3.0 m before: dz -0.06 m  vz -0.45  speed 24.9
+  gate5 0.5 m before: dz -0.08 m  vz +0.20  speed 25.1
+runs/s2r/ckpt_00200.pt succ 0.535
+  gate1 6.0 m before: dz +0.05 m  vz +0.32  speed 23.5
+  gate1 3.0 m before: dz +0.09 m  vz +0.34  speed 24.2
+  gate1 0.5 m before: dz +0.12 m  vz +0.09  speed 24.4
+  gate2 6.0 m before: dz +0.09 m  vz -0.08  speed 24.9
+  gate2 3.0 m before: dz +0.08 m  vz -0.03  speed 25.0
+  gate2 0.5 m before: dz +0.09 m  vz +0.01  speed 25.0
+  gate3 6.0 m before: dz +0.02 m  vz -0.01  speed 25.0
+  gate3 3.0 m before: dz +0.04 m  vz +0.26  speed 24.9
+  gate3 0.5 m before: dz +0.08 m  vz +0.37  speed 24.6
+  gate4 6.0 m before: dz +0.14 m  vz -0.02  speed 24.2
+  gate4 3.0 m before: dz +0.13 m  vz -0.01  speed 24.3
+  gate4 0.5 m before: dz +0.14 m  vz +0.19  speed 24.2
+  gate5 6.0 m before: dz +0.11 m  vz -0.40  speed 24.3
+  gate5 3.0 m before: dz +0.05 m  vz -0.56  speed 24.7
+  gate5 0.5 m before: dz +0.01 m  vz +0.08  speed 25.0
+runs/s2r/ckpt_00300.pt succ 0.521
+  gate1 6.0 m before: dz +0.03 m  vz +0.29  speed 23.5
+  gate1 3.0 m before: dz +0.07 m  vz +0.35  speed 24.2
+  gate1 0.5 m before: dz +0.10 m  vz +0.14  speed 24.5
+  gate2 6.0 m before: dz +0.09 m  vz +0.01  speed 25.0
+  gate2 3.0 m before: dz +0.09 m  vz +0.06  speed 25.2
+  gate2 0.5 m before: dz +0.10 m  vz +0.02  speed 25.1
+  gate3 6.0 m before: dz +0.03 m  vz -0.00  speed 25.2
+  gate3 3.0 m before: dz +0.05 m  vz +0.29  speed 25.2
+  gate3 0.5 m before: dz +0.08 m  vz +0.38  speed 24.9
+  gate4 6.0 m before: dz +0.14 m  vz -0.02  speed 24.6
+  gate4 3.0 m before: dz +0.13 m  vz -0.00  speed 24.6
+  gate4 0.5 m before: dz +0.15 m  vz +0.18  speed 24.6
+  gate5 6.0 m before: dz +0.10 m  vz -0.40  speed 24.4
+  gate5 3.0 m before: dz +0.03 m  vz -0.55  speed 24.9
+  gate5 0.5 m before: dz -0.00 m  vz +0.10  speed 25.0
+runs/s2r/ckpt_00400.pt succ 0.574
+  gate1 6.0 m before: dz +0.05 m  vz +0.35  speed 23.6
+  gate1 3.0 m before: dz +0.10 m  vz +0.34  speed 24.2
+  gate1 0.5 m before: dz +0.12 m  vz +0.06  speed 24.4
+  gate2 6.0 m before: dz +0.09 m  vz -0.00  speed 24.9
+  gate2 3.0 m before: dz +0.09 m  vz +0.09  speed 25.1
+  gate2 0.5 m before: dz +0.11 m  vz +0.08  speed 25.1
+  gate3 6.0 m before: dz +0.04 m  vz +0.01  speed 25.1
+  gate3 3.0 m before: dz +0.06 m  vz +0.27  speed 25.1
+  gate3 0.5 m before: dz +0.09 m  vz +0.32  speed 24.8
+  gate4 6.0 m before: dz +0.13 m  vz -0.02  speed 24.5
+  gate4 3.0 m before: dz +0.13 m  vz +0.03  speed 24.5
+  gate4 0.5 m before: dz +0.14 m  vz +0.21  speed 24.4
+  gate5 6.0 m before: dz +0.09 m  vz -0.40  speed 24.5
+  gate5 3.0 m before: dz +0.03 m  vz -0.54  speed 25.0
+  gate5 0.5 m before: dz -0.00 m  vz +0.11  speed 25.1

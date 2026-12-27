@@ -1,0 +1,362 @@
+{
+ "base": "runs/fs2a/ckpt_00800.pt",
+ "floor": 0.5,
+ "table": {
+  "runs/fs2a/ckpt_00800.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.712890625,
+   "s_per_gate": 0.7879504859447479,
+   "lap": 8.815849781036377,
+   "avg_speed": 14.918,
+   "top_speed": 24.396,
+   "crash": 0.2861328125,
+   "pl3_time": 1.1366,
+   "split_time": 0.77085,
+   "pl3_rate": 0.97035,
+   "split_rate": 0.98705,
+   "old_hard": 0.88575,
+   "old_hard_spg": 0.7647008001804352
+  },
+  "runs/fs3a/ckpt_00100.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.646484375,
+   "s_per_gate": 0.7773400545120239,
+   "lap": 8.687186241149902,
+   "avg_speed": 15.087,
+   "top_speed": 24.636000000000003,
+   "crash": 0.3505859375,
+   "pl3_time": 1.1224,
+   "split_time": 0.7377,
+   "pl3_rate": 0.9556,
+   "split_rate": 0.97245
+  },
+  "runs/fs3a/ckpt_00200.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.62548828125,
+   "s_per_gate": 0.781770259141922,
+   "lap": 8.772753238677979,
+   "avg_speed": 14.9385,
+   "top_speed": 24.652,
+   "crash": 0.37060546875,
+   "pl3_time": 1.1021,
+   "split_time": 0.7321500000000001,
+   "pl3_rate": 0.9279,
+   "split_rate": 0.9523999999999999
+  },
+  "runs/fs3a/ckpt_00300.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.61474609375,
+   "s_per_gate": 0.7777839601039886,
+   "lap": 8.689003944396973,
+   "avg_speed": 15.019,
+   "top_speed": 24.8845,
+   "crash": 0.380859375,
+   "pl3_time": 1.12525,
+   "split_time": 0.73535,
+   "pl3_rate": 0.95295,
+   "split_rate": 0.95635
+  },
+  "runs/fs3a/ckpt_00400.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.61962890625,
+   "s_per_gate": 0.7797340452671051,
+   "lap": 8.704399108886719,
+   "avg_speed": 14.902999999999999,
+   "top_speed": 24.823999999999998,
+   "crash": 0.3779296875,
+   "pl3_time": 1.0983,
+   "split_time": 0.73505,
+   "pl3_rate": 0.9217,
+   "split_rate": 0.96185
+  },
+  "runs/fs3a/ckpt_00500.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.6025390625,
+   "s_per_gate": 0.7789861559867859,
+   "lap": 8.636514663696289,
+   "avg_speed": 14.967,
+   "top_speed": 24.92,
+   "crash": 0.3935546875,
+   "pl3_time": 1.12975,
+   "split_time": 0.7522,
+   "pl3_rate": 0.93855,
+   "split_rate": 0.96455
+  },
+  "runs/fs3a/ckpt_00600.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.60693359375,
+   "s_per_gate": 0.7800498604774475,
+   "lap": 8.620884895324707,
+   "avg_speed": 14.998000000000001,
+   "top_speed": 25.019,
+   "crash": 0.390625,
+   "pl3_time": 1.1155499999999998,
+   "split_time": 0.7672,
+   "pl3_rate": 0.9342999999999999,
+   "split_rate": 0.9659
+  },
+  "runs/fs3a/ckpt_00700.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.58642578125,
+   "s_per_gate": 0.7793029546737671,
+   "lap": 8.62017011642456,
+   "avg_speed": 14.914,
+   "top_speed": 24.8615,
+   "crash": 0.41064453125,
+   "pl3_time": 1.1178499999999998,
+   "split_time": 0.7508,
+   "pl3_rate": 0.9435,
+   "split_rate": 0.9551000000000001
+  },
+  "runs/fs3a/ckpt_00800.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.57958984375,
+   "s_per_gate": 0.7766751050949097,
+   "lap": 8.627505779266357,
+   "avg_speed": 14.89,
+   "top_speed": 24.816499999999998,
+   "crash": 0.41845703125,
+   "pl3_time": 1.0943999999999998,
+   "split_time": 0.72505,
+   "pl3_rate": 0.9264,
+   "split_rate": 0.96055,
+   "old_hard": 0.794,
+   "old_hard_spg": 0.7557271718978882
+  },
+  "runs/fs3a/ckpt_00900.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.6162109375,
+   "s_per_gate": 0.7787092626094818,
+   "lap": 8.635572910308838,
+   "avg_speed": 14.918,
+   "top_speed": 24.887500000000003,
+   "crash": 0.3818359375,
+   "pl3_time": 1.11635,
+   "split_time": 0.7276,
+   "pl3_rate": 0.9405,
+   "split_rate": 0.96345
+  },
+  "runs/fs3a/ckpt_01000.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.65576171875,
+   "s_per_gate": 0.7792906165122986,
+   "lap": 8.678439617156982,
+   "avg_speed": 14.8925,
+   "top_speed": 24.7955,
+   "crash": 0.34228515625,
+   "pl3_time": 1.1166,
+   "split_time": 0.7224999999999999,
+   "pl3_rate": 0.9575,
+   "split_rate": 0.9734
+  },
+  "runs/fs3b/ckpt_00100.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.6201171875,
+   "s_per_gate": 0.7854259610176086,
+   "lap": 8.765993595123291,
+   "avg_speed": 14.803,
+   "top_speed": 24.353,
+   "crash": 0.376953125,
+   "pl3_time": 1.10345,
+   "split_time": 0.74685,
+   "pl3_rate": 0.9183,
+   "split_rate": 0.9571000000000001
+  },
+  "runs/fs3b/ckpt_00200.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.5087890625,
+   "s_per_gate": 0.7842336893081665,
+   "lap": 8.780988693237305,
+   "avg_speed": 14.629,
+   "top_speed": 24.3445,
+   "crash": 0.48828125,
+   "pl3_time": 1.0779,
+   "split_time": 0.6938,
+   "pl3_rate": 0.8423499999999999,
+   "split_rate": 0.8883000000000001
+  },
+  "runs/fs3b/ckpt_00300.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.556640625,
+   "s_per_gate": 0.7783372104167938,
+   "lap": 8.689731121063232,
+   "avg_speed": 14.771,
+   "top_speed": 24.6875,
+   "crash": 0.43896484375,
+   "pl3_time": 1.09185,
+   "split_time": 0.7095,
+   "pl3_rate": 0.8935,
+   "split_rate": 0.9319
+  },
+  "runs/fs3b/ckpt_00400.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.5615234375,
+   "s_per_gate": 0.7794052064418793,
+   "lap": 8.708807468414307,
+   "avg_speed": 14.7685,
+   "top_speed": 24.799500000000002,
+   "crash": 0.43701171875,
+   "pl3_time": 1.0983,
+   "split_time": 0.71265,
+   "pl3_rate": 0.883,
+   "split_rate": 0.94075
+  },
+  "runs/fs3b/ckpt_00500.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.58642578125,
+   "s_per_gate": 0.7812259197235107,
+   "lap": 8.691927433013916,
+   "avg_speed": 14.710999999999999,
+   "top_speed": 24.841,
+   "crash": 0.41064453125,
+   "pl3_time": 1.1038000000000001,
+   "split_time": 0.70545,
+   "pl3_rate": 0.9265,
+   "split_rate": 0.9424
+  },
+  "runs/fs3b/ckpt_00600.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.50927734375,
+   "s_per_gate": 0.7849121391773224,
+   "lap": 8.769731521606445,
+   "avg_speed": 14.614,
+   "top_speed": 24.739,
+   "crash": 0.48779296875,
+   "pl3_time": 1.1025999999999998,
+   "split_time": 0.72045,
+   "pl3_rate": 0.8572,
+   "split_rate": 0.9460500000000001
+  },
+  "runs/fs3b/ckpt_00700.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.45849609375,
+   "s_per_gate": 0.7841925323009491,
+   "lap": 8.729609489440918,
+   "avg_speed": 14.6415,
+   "top_speed": 24.752499999999998,
+   "crash": 0.5390625,
+   "pl3_time": 1.1207500000000001,
+   "split_time": 0.71775,
+   "pl3_rate": 0.85065,
+   "split_rate": 0.90815
+  },
+  "runs/fs3b/ckpt_00800.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.50732421875,
+   "s_per_gate": 0.7731339931488037,
+   "lap": 8.574928283691406,
+   "avg_speed": 14.759,
+   "top_speed": 24.930999999999997,
+   "crash": 0.49169921875,
+   "pl3_time": 1.09585,
+   "split_time": 0.68785,
+   "pl3_rate": 0.89795,
+   "split_rate": 0.9131,
+   "old_hard": 0.8035,
+   "old_hard_spg": 0.7597492933273315
+  },
+  "runs/fs3b/ckpt_00900.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.591796875,
+   "s_per_gate": 0.77887824177742,
+   "lap": 8.680967330932617,
+   "avg_speed": 14.756499999999999,
+   "top_speed": 24.941000000000003,
+   "crash": 0.40673828125,
+   "pl3_time": 1.11525,
+   "split_time": 0.69155,
+   "pl3_rate": 0.93375,
+   "split_rate": 0.9501
+  },
+  "runs/fs3b/ckpt_01000.pt": {
+   "seeds": [
+    11,
+    12
+   ],
+   "success": 0.611328125,
+   "s_per_gate": 0.7805907726287842,
+   "lap": 8.727295398712158,
+   "avg_speed": 14.788499999999999,
+   "top_speed": 24.922,
+   "crash": 0.38623046875,
+   "pl3_time": 1.1304,
+   "split_time": 0.70505,
+   "pl3_rate": 0.9404,
+   "split_rate": 0.9479
+  }
+ },
+ "picks": {
+  "fs3a": {
+   "fastest": "runs/fs3a/ckpt_00800.pt",
+   "fastest_ok": "runs/fs3a/ckpt_00800.pt",
+   "student": "runs/fs3a/ckpt_00800.pt",
+   "student_rule": "fastest with success >= floor"
+  },
+  "fs3b": {
+   "fastest": "runs/fs3b/ckpt_00800.pt",
+   "fastest_ok": "runs/fs3b/ckpt_00800.pt",
+   "student": "runs/fs3b/ckpt_00800.pt",
+   "student_rule": "fastest with success >= floor"
+  }
+ }
+}

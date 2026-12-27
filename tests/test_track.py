@@ -72,8 +72,18 @@ def test_no_obstacles_at_difficulty_0():
     assert not s.cyl_on.any() and not s.box_on.any()
 
 
-def test_check_matches_brute_force(track):
+@pytest.fixture(scope="module")
+def dense():
+    t = Track(N, "cpu", TrackCfg(leg_cyl=5, leg_box=2, gap_share=0.2), seed=8)
+    t.reset(torch.ones(N, dtype=torch.bool), torch.ones(N))
+    return t
+
+
+@pytest.mark.parametrize("which", ["track", "dense"])
+def test_check_matches_brute_force(which, request):
     """Picking the nearest objects first must not miss a contact: compare with a check against everything."""
+    track = request.getfixturevalue(which)
+    C, B = track.cfg.leg_cyl, track.cfg.leg_box
     s, gen = track.state, torch.Generator().manual_seed(0)
     zero = torch.zeros(N, dtype=torch.long)
     full = CourseState(**{k: getattr(s, k) for k in CourseState.__dataclass_fields__})
@@ -86,10 +96,10 @@ def test_check_matches_brute_force(track):
         if kind == 0:
             p0 = s.gate_pos[i, pick]
         elif kind == 1:
-            c = pick * 2 + it // 3 % 2
+            c = pick * C + it // 3 % C
             p0 = torch.cat((s.cyl_xy[i, c], torch.rand(N, 1, generator=gen) * 4 + 0.5), 1)
         else:
-            p0 = s.box_pos[i, pick]
+            p0 = s.box_pos[i, pick * B + it // 3 % B]
         a = p0 + torch.randn(N, 3, generator=gen) * 0.6
         path = torch.stack((a, a + torch.randn(N, 3, generator=gen) * 0.07, a + torch.randn(N, 3, generator=gen) * 0.14), 1)
         o = track.check(path, ng)
@@ -157,6 +167,55 @@ def test_window_holds_the_current_and_next_leg(track):
                 assert torch.equal(w.box_pos[e, 0], s.box_pos[e, g + 1])
             elif g == n - 1:
                 assert torch.equal(w.cyl_on[e, :2], s.cyl_on[e, 2 * g:2 * g + 2]) and not w.cyl_on[e, 2:].any()
+
+
+def test_dense_obstacles_rules_and_count(dense):
+    """Dense legs (5 cylinder and 2 box slots): the clearance rules hold between all obstacles (brute force over every pair),
+    legs after the first hold about twice the default number, and masked resets keep other envs bit for bit."""
+    s = dense.state
+    assert s.cyl_r.shape[1] == 5 * s.gate_yaw.shape[1] and s.box_yaw.shape[1] == 2 * s.gate_yaw.shape[1]
+    xy = torch.cat((s.cyl_xy, s.box_pos[..., :2]), 1)
+    R = torch.cat((s.cyl_r, s.box_half[..., :2].norm(dim=-1)), 1)
+    on = torch.cat((s.cyl_on, s.box_on), 1)
+    gap = torch.cdist(xy, xy) - R[:, None] - R[:, :, None] + 99 * torch.eye(xy.shape[1])
+    near = gap[on[:, None] & on[:, :, None]]
+    assert near.min() > 1.19
+    to_gate = torch.cdist(xy, s.gate_pos[..., :2]) - R[..., None]
+    assert to_gate[on[..., None] & (s.gate_pos[:, None, :, 2] > 0)].min() > 2.1
+    per = on.sum(1).float() / (s.n_gates - 1)
+    assert 4.5 < per.mean() < 7.5
+    before = {k: v.clone() for k, v in vars(s).items()}
+    mask = torch.zeros(N, dtype=torch.bool)
+    mask[::4] = True
+    dense.reset(mask, torch.ones(N))
+    for k, v in vars(dense.state).items():
+        assert torch.equal(v[~mask], before[k][~mask]), k
+        setattr(dense.state, k, before[k])
+
+
+def test_dense_window_shows_the_nearest_per_leg_in_slot_order():
+    """Hand geometry: one leg of 4 cylinder slots (r 0.2) at known distances from the drone; the window holds the two nearest,
+    in slot order, and their observation matches; a switched-off slot is never picked while two are on."""
+    t = Track(1, "cpu", TrackCfg(leg_cyl=4, leg_box=1, fixed_gates=3), seed=0)
+    s = t.state
+    s.n_gates[:] = 3
+    s.gate_pos[0] = torch.tensor([[10.0, 0, 2], [20.0, 0, 2], [30.0, 0, 2]])
+    s.cyl_on[:] = False
+    s.box_on[:] = False
+    s.cyl_r[:] = 0.2
+    xs = {4: 13.0, 5: 18.0, 6: 14.0, 7: 16.0}                  # leg 1 (gate 0 -> gate 1), drone at x = 12
+    for k, x in xs.items():
+        s.cyl_xy[0, k] = torch.tensor([x, 2.0])
+        s.cyl_on[0, k] = True
+    w = t.window(torch.tensor([1]), torch.tensor([[12.0, 0.0, 2.0]]))
+    # current leg -> window slots 2, 3: nearest are slots 4 (x 13) and 6 (x 14), kept in slot order
+    assert w.cyl_xy[0, 2].tolist() == [13.0, 2.0] and w.cyl_xy[0, 3].tolist() == [14.0, 2.0]
+    s.cyl_on[0, 6] = False
+    w = t.window(torch.tensor([1]), torch.tensor([[12.0, 0.0, 2.0]]))
+    assert w.cyl_xy[0, 2].tolist() == [13.0, 2.0] and w.cyl_xy[0, 3].tolist() == [16.0, 2.0] and bool(w.cyl_on[0, 2:].all())
+    # nearer to the far end, the far ones come in
+    w = t.window(torch.tensor([1]), torch.tensor([[19.0, 0.0, 2.0]]))
+    assert w.cyl_xy[0, 2].tolist() == [18.0, 2.0] and w.cyl_xy[0, 3].tolist() == [16.0, 2.0]      # slots 5 and 7
 
 
 def test_bank_resets_keep_level_and_other_envs():

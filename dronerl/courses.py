@@ -10,17 +10,21 @@ File format: JSON with the field names of the course files in demos.py. SI units
     gate_yaw  (G,)        pass direction
     cylinders (2G,4)      x, y, radius, height; rows 2k and 2k+1 belong to the leg that ends at gate k; null = empty slot
     boxes     (G,7)       centre x, y, z, half extents x, y, z, yaw; row k belongs to the leg that ends at gate k; null = empty
+    optional (read_file / write_file / to_arrays only; save() and load() check the rules of upright two-slot courses):
+    gate_pitch, gate_roll (G,)   tilted or flat gates (CourseState; a dive's flat gates have pitch -pi/2), absent = upright
+    leg_cyl, leg_box      obstacle slots per leg when not 2 and 1 (generator 2: 5 and 2)
 """
 from __future__ import annotations
 
 import json
 import math
+import os
 import random
 
 import numpy as np
 import torch
 
-from .track import Track, TrackCfg, TrackState
+from .track import MovingTrackState, Track, TrackCfg, TrackState, motion_at, per_leg
 
 RUN_OFF, RUN_UP = 12.0, 8.0       # m: free space round the gates as in Track._route; start to gate 1
 MAX_TURN = TrackCfg.turn_deg[1]
@@ -230,3 +234,154 @@ def track_cfg(*paths) -> TrackCfg:
     if len(marks) > 1:
         raise ValueError("the files disagree on marks")
     return TrackCfg(layout=load(*paths), marks=marks.pop())
+
+
+# ------------------------------------------------------------------ exact arrays (recorded flights, live flying)
+def to_arrays(st: TrackState, i=0, name="", marks=False, numbers=False) -> dict:
+    """Course i as float32 numpy arrays with the fields of the file format (empty slots are rows of NaN). Unlike save(), nothing is
+    rounded and no rule is checked, so a course rebuilt by from_arrays() is bit-identical to the one flown.
+    Tilted or flat gates (dives, tilt_share) add gate_pitch and gate_roll (G,), rad, as in CourseState; courses whose gates are all
+    upright leave them out (from_arrays then gives zeros, exactly what such a state holds).
+    Courses with other than 2 cylinder and 1 box slots per leg (generator 2) add leg_cyl and leg_box; leg k owns cylinder rows
+    leg_cyl k .. leg_cyl k + leg_cyl - 1 and box rows likewise. Moving courses (MovingTrackState) give the centre of each
+    obstacle's motion as its position and add cyl_motion (rows as cylinders) and box_motion (rows as boxes): (a_x, a_y, w, phase)
+    of xy(t) = centre + a sin(w t + phase), t the time since the start (track.motion_at); zeros for still or empty slots.
+    numbers: the gates show their numbers (renderer only). (Slots per leg, motion and numbers: the format of the radio branch,
+    worktree-agent-a5e3a593097417757 d59f5f6, so flights from either branch load in both.)"""
+    n = int(st.n_gates[i])
+    C, B = per_leg(st)
+    moving = isinstance(st, MovingTrackState)
+    slot = lambda x, on: np.where(on.cpu().numpy()[:, None], x.cpu().numpy(), np.nan).astype(np.float32)
+    cxy = st.cyl_c[i] if moving else st.cyl_xy[i]
+    bpos = torch.cat((st.box_c[i], st.box_pos[i, :, 2:]), 1) if moving else st.box_pos[i]
+    cyl = torch.cat((cxy, st.cyl_r[i, :, None], st.cyl_h[i, :, None]), 1)[:C * n]
+    box = torch.cat((bpos, st.box_half[i], st.box_yaw[i, :, None]), 1)[:B * n]
+    con, bon = st.cyl_on[i, :C * n], st.box_on[i, :B * n]
+    out = dict(name=str(name), marks=bool(marks), start_pos=st.start_pos[i].cpu().numpy().astype(np.float32),
+               start_yaw=np.float32(st.start_yaw[i].cpu()), gate_pos=st.gate_pos[i, :n].cpu().numpy().astype(np.float32),
+               gate_yaw=st.gate_yaw[i, :n].cpu().numpy().astype(np.float32),
+               cylinders=slot(cyl, con), boxes=slot(box, bon))
+    pitch, roll = st.gate_pitch[i, :n].cpu().numpy().astype(np.float32), st.gate_roll[i, :n].cpu().numpy().astype(np.float32)
+    if np.any(pitch != 0) or np.any(roll != 0):
+        out.update(gate_pitch=pitch, gate_roll=roll)
+    if (C, B) != (2, 1):
+        out.update(leg_cyl=C, leg_box=B)
+    if moving:
+        still = lambda mv, on: np.where(on.cpu().numpy()[:, None], mv.cpu().numpy(), 0.0).astype(np.float32)
+        out.update(cyl_motion=still(st.cyl_mv[i, :C * n], con), box_motion=still(st.box_mv[i, :B * n], bon))
+    if numbers:
+        out["numbers"] = True
+    return out
+
+
+def is_tilted(c: dict) -> bool:
+    """Does this course dict have a gate that is not upright?"""
+    return any(k in c and np.size(c[k]) and bool(np.any(np.asarray(c[k]) != 0)) for k in ("gate_pitch", "gate_roll"))
+
+
+def is_moving(c: dict) -> bool:
+    """Does any obstacle of this course dict move?"""
+    return any(k in c and np.size(c[k]) and bool(np.any(np.asarray(c[k])[:, 2] != 0)) for k in ("cyl_motion", "box_motion"))
+
+
+def from_arrays(courses: list, cols=0, legs=None, moving=None) -> TrackState:
+    """TrackState (N = len(courses), CPU) from to_arrays() dicts, padded to max(gates, cols) columns like Track pads its layouts.
+    No rule check: flights may be recorded on courses the generator would not make.
+    gate_pitch / gate_roll are carried when a course has them (zeros otherwise and in padded columns): without them a flat dive
+    gate would be upright in the physics, the checks and the picture.
+    legs: (cylinder, box) slots per leg of the result, at least those of every course (default: the largest among them). A course
+    with fewer slots per leg keeps its obstacles in the first slots of each leg, the rest empty: Track's observation window and
+    check pick the same obstacles either way. moving: return a MovingTrackState (default: when a course has motion arrays);
+    courses without motion stand still in it."""
+    G = max([cols] + [len(c["gate_yaw"]) for c in courses])
+    C = max([legs[0] if legs else 0] + [int(c.get("leg_cyl", 2)) for c in courses])
+    B = max([legs[1] if legs else 0] + [int(c.get("leg_box", 1)) for c in courses])
+    if legs and (C, B) != tuple(legs):
+        raise ValueError(f"a course has more obstacle slots per leg than legs={tuple(legs)}")
+    if moving is None:
+        moving = any("cyl_motion" in c or "box_motion" in c for c in courses)
+    E_CYL, E_BOX = [0.0, 0.0, 0.1, 0.1], [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0]
+    parts = []
+    for c in courses:
+        n = len(c["gate_yaw"])
+        ck, bk = int(c.get("leg_cyl", 2)), int(c.get("leg_box", 1))
+        f = lambda key, w: np.asarray(c[key] if key in c else np.zeros((0, w)), dtype=np.float32).reshape(-1, w)
+        cyl, box = f("cylinders", 4), f("boxes", 7)
+        cmv, bmv = f("cyl_motion", 4), f("box_motion", 4)
+        if len(c["gate_pos"]) != n or len(cyl) > ck * n or len(box) > bk * n:
+            raise ValueError(f"{n} gates need {n} gate_pos rows, at most {ck * n} cylinders and {bk * n} boxes")
+        if (len(cmv) and len(cmv) != len(cyl)) or (len(bmv) and len(bmv) != len(box)):
+            raise ValueError("cyl_motion / box_motion need one row per cylinder / box row")
+
+        def slots(x, k, K, empty):
+            """Rows of k slots per leg (at most k n of them) -> K slots per leg over G legs, missing rows empty."""
+            e = np.asarray(empty, dtype=np.float32)
+            x = np.concatenate([x, np.tile(e, (k * n - len(x), 1))]).reshape(n, k, -1)
+            x = np.concatenate([x, np.tile(e, (n, K - k, 1))], 1)
+            return np.concatenate([x, np.tile(e, (G - n, K, 1))]).reshape(G * K, -1)
+
+        def per_gate(key):
+            x = np.asarray(c[key], dtype=np.float32).reshape(-1) if key in c else np.zeros(n, dtype=np.float32)
+            if len(x) != n:
+                raise ValueError(f"{key} has {len(x)} values for {n} gates")
+            return np.concatenate([x, np.zeros(G - n, dtype=np.float32)])
+        con, bon = ~np.isnan(slots(cyl, ck, C, [np.nan] * 4)).any(1), ~np.isnan(slots(box, bk, B, [np.nan] * 7)).any(1)
+        Cy = np.where(con[:, None], slots(cyl, ck, C, E_CYL), E_CYL)
+        Bx = np.where(bon[:, None], slots(box, bk, B, E_BOX), E_BOX)
+        t = lambda x: torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32))[None]
+        kw = dict(
+            gate_pos=t(np.concatenate([np.asarray(c["gate_pos"], dtype=np.float32).reshape(n, 3), np.tile([0.0, 0.0, -500.0], (G - n, 1))])),
+            gate_yaw=t(np.concatenate([np.asarray(c["gate_yaw"], dtype=np.float32), np.zeros(G - n, dtype=np.float32)])),
+            gate_pitch=t(per_gate("gate_pitch")), gate_roll=t(per_gate("gate_roll")),
+            cyl_xy=t(Cy[:, :2]), cyl_r=t(Cy[:, 2]), cyl_h=t(Cy[:, 3]), cyl_on=torch.from_numpy(con)[None],
+            box_pos=t(Bx[:, :3]), box_half=t(Bx[:, 3:6]), box_yaw=t(Bx[:, 6]), box_on=torch.from_numpy(bon)[None],
+            start_pos=t(np.asarray(c["start_pos"], dtype=np.float32)), start_yaw=torch.tensor([float(c["start_yaw"])], dtype=torch.float32),
+            n_gates=torch.tensor([n]), gate_last=t((np.arange(G) == n - 1).astype(np.float32)))
+        if moving:
+            mv = lambda x, k, K, on: t(np.where(on[:, None], slots(x if len(x) else np.zeros((0, 4), np.float32), k, K, [0.0] * 4), 0.0))
+            kw.update(cyl_c=kw["cyl_xy"], box_c=kw["box_pos"][..., :2], cyl_mv=mv(cmv, ck, C, con), box_mv=mv(bmv, bk, B, bon))
+            zero = torch.zeros(1, 1)                                         # positions at time 0, as Track.advance puts them
+            kw["cyl_xy"] = motion_at(kw["cyl_c"], kw["cyl_mv"], zero)[0]
+            kw["box_pos"] = torch.cat((motion_at(kw["box_c"], kw["box_mv"], zero)[0], kw["box_pos"][..., 2:]), -1)
+            parts.append(MovingTrackState(**kw))
+        else:
+            parts.append(TrackState(**kw))
+    return type(parts[0])(**{k: torch.cat([getattr(s, k) for s in parts]) for k in vars(parts[0])})
+
+
+def read_file(path) -> dict:
+    """A course file as to_arrays() would give it (values as written, null -> NaN rows), without the rule check of load().
+    Optional fields gate_pitch / gate_roll (tilted or flat gates) and leg_cyl / leg_box (slots per leg) are passed on."""
+    with open(path) as f:
+        c = json.load(f)
+    n = len(c["gate_yaw"])
+    rows = lambda key, w: np.array([[math.nan] * w if x is None else x for x in c.get(key, [])] or np.zeros((0, w)), dtype=np.float32)
+    out = dict(name=c.get("name", ""), marks=bool(c.get("marks", False)), start_pos=np.array(c["start_pos"], dtype=np.float32),
+               start_yaw=np.float32(c["start_yaw"]), gate_pos=np.array(c["gate_pos"], dtype=np.float32).reshape(n, 3),
+               gate_yaw=np.array(c["gate_yaw"], dtype=np.float32), cylinders=rows("cylinders", 4), boxes=rows("boxes", 7))
+    for k in ("gate_pitch", "gate_roll"):
+        if k in c:
+            out[k] = np.array(c[k], dtype=np.float32).reshape(n)
+    for k in ("leg_cyl", "leg_box"):
+        if k in c:
+            out[k] = int(c[k])
+    return out
+
+
+def write_file(c: dict, path):
+    """Writes to_arrays() output as a course file (rounded to 1 mm / 1 mrad, no rule check). For flights use the arrays in the file."""
+    r = lambda x: [round(float(v), 3) for v in np.ravel(x)]
+    rows = lambda x: [None if np.isnan(row).any() else r(row) for row in x]
+    head = dict(name=c["name"], marks=bool(c["marks"]), start_pos=r(c["start_pos"]), start_yaw=round(float(c["start_yaw"]), 3),
+                gate_yaw=r(c["gate_yaw"]))
+    if is_tilted(c):                                  # upright courses: the file is exactly as before
+        head.update(gate_pitch=[round(float(v), 6) for v in np.ravel(c["gate_pitch"])], gate_roll=[round(float(v), 6) for v in np.ravel(c["gate_roll"])])
+    for k in ("leg_cyl", "leg_box"):
+        if k in c:
+            head[k] = int(c[k])
+    body = dict(gate_pos=[r(x) for x in c["gate_pos"]], cylinders=rows(c["cylinders"]), boxes=rows(c["boxes"]))
+    text = [f" {json.dumps(k)}: {json.dumps(v)}" for k, v in head.items()]
+    text += [f" {json.dumps(k)}: [\n  " + ",\n  ".join(map(json.dumps, v)) + "\n ]" for k, v in body.items()]
+    with open(path + ".tmp", "w") as f:
+        f.write("{\n" + ",\n".join(text) + "\n}\n")
+    os.replace(path + ".tmp", path)

@@ -1,0 +1,9 @@
+fs1a r_gate_fast=20 gate_tau=1.0 r_time=0.02 priv_leg_time=1
+fs1b k_fast=1.0 fast_vref=20
+fs1c r_gate_fast=20 gate_tau=1.0 r_time=0.02 priv_leg_time=1 k_fast=1.0
+fs1d r_gate_fast=40 gate_tau=0.8 r_time=0.03 priv_leg_time=1
+fs1e k_fast=2.0 fast_vref=20
+fs1f r_gate_fast=30 gate_tau=1.0 r_time=0.03 priv_leg_time=1
+fs2a r_gate_fast=30 gate_tau=1.0 r_time=0.03 priv_leg_time=1
+fs2b r_gate_fast=45.0 gate_tau=1.0 r_time=0.04 priv_leg_time=1
+fs2c r_gate_fast=40 gate_tau=1.0 r_time=0.03 priv_leg_time=1

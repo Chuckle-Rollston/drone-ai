@@ -1,0 +1,853 @@
+{
+ "episodes": 1000,
+ "seed": 11,
+ "runs": {
+  "1.2": {
+   "runs/s2i/remote/best.pt": {
+    "success": 0.363,
+    "failures": 637,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 15,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gap": {
+       "HIT_CYLINDER": 76
+      },
+      "gate": {
+       "HIT_GATE": 25
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 148
+      },
+      "gate": {
+       "HIT_GATE": 37
+      },
+      "other": {
+       "HIT_GATE": 1
+      }
+     },
+     "leg3": {
+      "gap": {
+       "HIT_CYLINDER": 104
+      },
+      "gate": {
+       "HIT_GATE": 17
+      }
+     },
+     "leg4": {
+      "gap": {
+       "HIT_CYLINDER": 98
+      },
+      "gate": {
+       "HIT_GATE": 19,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 63
+      },
+      "gate": {
+       "HIT_GATE": 32
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 489
+     },
+     "gate": {
+      "HIT_GATE": 145,
+      "MISSED_GATE": 2
+     },
+     "other": {
+      "HIT_GATE": 1
+     }
+    },
+    "hit_gate_bar": {
+     "side": 97,
+     "top": 26,
+     "bottom": 23
+    },
+    "hit_gate_median_speed": 20.1,
+    "hit_gate_after_pair_on_leg": 131
+   },
+   "runs/s2o/last.pt": {
+    "success": 0.403,
+    "failures": 597,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 10,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gap": {
+       "HIT_CYLINDER": 71
+      },
+      "gate": {
+       "HIT_GATE": 37
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 100
+      },
+      "gate": {
+       "HIT_GATE": 34
+      }
+     },
+     "leg3": {
+      "gap": {
+       "HIT_CYLINDER": 97
+      },
+      "gate": {
+       "HIT_GATE": 25
+      }
+     },
+     "leg4": {
+      "gap": {
+       "HIT_CYLINDER": 98
+      },
+      "gate": {
+       "HIT_GATE": 27
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 63
+      },
+      "gate": {
+       "HIT_GATE": 27
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 429
+     },
+     "gate": {
+      "HIT_GATE": 160,
+      "HIT_GROUND": 2,
+      "MISSED_GATE": 1
+     },
+     "other": {
+      "HIT_GROUND": 5
+     }
+    },
+    "hit_gate_bar": {
+     "side": 101,
+     "top": 49,
+     "bottom": 10
+    },
+    "hit_gate_median_speed": 20.9,
+    "hit_gate_after_pair_on_leg": 150
+   },
+   "runs/s2q/best.pt": {
+    "success": 0.485,
+    "failures": 515,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 8,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gap": {
+       "HIT_CYLINDER": 53
+      },
+      "gate": {
+       "HIT_GATE": 43
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 71
+      },
+      "gate": {
+       "HIT_GATE": 29,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg3": {
+      "gap": {
+       "HIT_CYLINDER": 69
+      },
+      "gate": {
+       "HIT_GATE": 27
+      }
+     },
+     "leg4": {
+      "gap": {
+       "HIT_CYLINDER": 84
+      },
+      "gate": {
+       "HIT_GATE": 24
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 67
+      },
+      "gate": {
+       "HIT_GATE": 37
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 344
+     },
+     "gate": {
+      "HIT_GATE": 168,
+      "MISSED_GATE": 2
+     },
+     "other": {
+      "HIT_GROUND": 1
+     }
+    },
+    "hit_gate_bar": {
+     "side": 100,
+     "top": 56,
+     "bottom": 12
+    },
+    "hit_gate_median_speed": 21.3,
+    "hit_gate_after_pair_on_leg": 160
+   },
+   "flips": {
+    "runs/s2i/remote/best.pt -> runs/s2o/last.pt": {
+     "lost": 135,
+     "gained": 175
+    },
+    "runs/s2i/remote/best.pt -> runs/s2q/best.pt": {
+     "lost": 108,
+     "gained": 230
+    }
+   }
+  },
+  "2.0": {
+   "runs/s2i/remote/best.pt": {
+    "success": 0.63,
+    "failures": 370,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 18,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gap": {
+       "HIT_CYLINDER": 2
+      },
+      "gate": {
+       "HIT_GATE": 29
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 5
+      },
+      "gate": {
+       "HIT_GATE": 75
+      }
+     },
+     "leg3": {
+      "gap": {
+       "HIT_CYLINDER": 7
+      },
+      "gate": {
+       "HIT_GATE": 50,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg4": {
+      "gap": {
+       "HIT_CYLINDER": 22
+      },
+      "gate": {
+       "HIT_GATE": 57,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 6
+      },
+      "gate": {
+       "HIT_GATE": 94,
+       "MISSED_GATE": 1
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 42
+     },
+     "gate": {
+      "HIT_GATE": 323,
+      "MISSED_GATE": 5
+     },
+     "other": {}
+    },
+    "hit_gate_bar": {
+     "side": 256,
+     "top": 42,
+     "bottom": 25
+    },
+    "hit_gate_median_speed": 20.0,
+    "hit_gate_after_pair_on_leg": 305
+   },
+   "runs/s2o/last.pt": {
+    "success": 0.666,
+    "failures": 334,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 7,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg1": {
+      "gap": {
+       "HIT_CYLINDER": 1
+      },
+      "gate": {
+       "HIT_GATE": 54
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 2
+      },
+      "gate": {
+       "HIT_GATE": 65
+      }
+     },
+     "leg3": {
+      "gap": {
+       "HIT_CYLINDER": 6
+      },
+      "gate": {
+       "HIT_GATE": 49
+      }
+     },
+     "leg4": {
+      "gap": {
+       "HIT_CYLINDER": 3
+      },
+      "gate": {
+       "HIT_GATE": 44
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 10
+      },
+      "gate": {
+       "HIT_GATE": 79,
+       "MISSED_GATE": 1
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 22
+     },
+     "gate": {
+      "HIT_GATE": 301,
+      "HIT_GROUND": 4,
+      "MISSED_GATE": 3
+     },
+     "other": {
+      "HIT_GROUND": 4
+     }
+    },
+    "hit_gate_bar": {
+     "side": 222,
+     "top": 64,
+     "bottom": 15
+    },
+    "hit_gate_median_speed": 21.1,
+    "hit_gate_after_pair_on_leg": 294
+   },
+   "runs/s2q/best.pt": {
+    "success": 0.697,
+    "failures": 303,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 10,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 54
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 2
+      },
+      "gate": {
+       "HIT_GATE": 48
+      }
+     },
+     "leg3": {
+      "gap": {
+       "HIT_CYLINDER": 4
+      },
+      "gate": {
+       "HIT_GATE": 44
+      }
+     },
+     "leg4": {
+      "gap": {
+       "HIT_CYLINDER": 1
+      },
+      "gate": {
+       "HIT_GATE": 53
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 7
+      },
+      "gate": {
+       "HIT_GATE": 78
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 14
+     },
+     "gate": {
+      "HIT_GATE": 287,
+      "MISSED_GATE": 1
+     },
+     "other": {
+      "HIT_GROUND": 1
+     }
+    },
+    "hit_gate_bar": {
+     "side": 218,
+     "top": 56,
+     "bottom": 13
+    },
+    "hit_gate_median_speed": 21.2,
+    "hit_gate_after_pair_on_leg": 277
+   },
+   "flips": {
+    "runs/s2i/remote/best.pt -> runs/s2o/last.pt": {
+     "lost": 123,
+     "gained": 159
+    },
+    "runs/s2i/remote/best.pt -> runs/s2q/best.pt": {
+     "lost": 107,
+     "gained": 174
+    }
+   }
+  },
+  "3.0": {
+   "runs/s2i/remote/best.pt": {
+    "success": 0.612,
+    "failures": 388,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 12,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 42
+      },
+      "other": {
+       "HIT_GATE": 1
+      }
+     },
+     "leg2": {
+      "gap": {
+       "HIT_CYLINDER": 1
+      },
+      "gate": {
+       "HIT_GATE": 78,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg3": {
+      "gate": {
+       "HIT_GATE": 71,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg4": {
+      "gate": {
+       "HIT_GATE": 75,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 2
+      },
+      "gate": {
+       "HIT_GATE": 98,
+       "MISSED_GATE": 3
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 3
+     },
+     "gate": {
+      "HIT_GATE": 376,
+      "MISSED_GATE": 8
+     },
+     "other": {
+      "HIT_GATE": 1
+     }
+    },
+    "hit_gate_bar": {
+     "side": 325,
+     "top": 27,
+     "bottom": 25
+    },
+    "hit_gate_median_speed": 19.6,
+    "hit_gate_after_pair_on_leg": 365
+   },
+   "runs/s2o/last.pt": {
+    "success": 0.641,
+    "failures": 359,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 7,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 63
+      }
+     },
+     "leg2": {
+      "gate": {
+       "HIT_GATE": 62
+      }
+     },
+     "leg3": {
+      "gate": {
+       "HIT_GATE": 77,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg4": {
+      "gate": {
+       "HIT_GATE": 63
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 1
+      },
+      "gate": {
+       "HIT_GATE": 74,
+       "MISSED_GATE": 1
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 1
+     },
+     "gate": {
+      "HIT_GATE": 347,
+      "HIT_GROUND": 2,
+      "MISSED_GATE": 4
+     },
+     "other": {
+      "HIT_GROUND": 5
+     }
+    },
+    "hit_gate_bar": {
+     "side": 275,
+     "top": 66,
+     "bottom": 6
+    },
+    "hit_gate_median_speed": 20.9,
+    "hit_gate_after_pair_on_leg": 340
+   },
+   "runs/s2q/best.pt": {
+    "success": 0.656,
+    "failures": 344,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 8,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 66
+      }
+     },
+     "leg2": {
+      "gate": {
+       "HIT_GATE": 57,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg3": {
+      "gate": {
+       "HIT_GATE": 63
+      },
+      "other": {
+       "HIT_GATE": 1
+      }
+     },
+     "leg4": {
+      "gate": {
+       "HIT_GATE": 55,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg5": {
+      "gap": {
+       "HIT_CYLINDER": 1
+      },
+      "gate": {
+       "HIT_GATE": 84
+      }
+     }
+    },
+    "by_place": {
+     "gap": {
+      "HIT_CYLINDER": 1
+     },
+     "gate": {
+      "HIT_GATE": 334,
+      "MISSED_GATE": 4
+     },
+     "other": {
+      "HIT_GATE": 1,
+      "HIT_GROUND": 4
+     }
+    },
+    "hit_gate_bar": {
+     "side": 270,
+     "top": 60,
+     "bottom": 5
+    },
+    "hit_gate_median_speed": 21.0,
+    "hit_gate_after_pair_on_leg": 327
+   },
+   "flips": {
+    "runs/s2i/remote/best.pt -> runs/s2o/last.pt": {
+     "lost": 131,
+     "gained": 160
+    },
+    "runs/s2i/remote/best.pt -> runs/s2q/best.pt": {
+     "lost": 125,
+     "gained": 169
+    }
+   }
+  },
+  "None": {
+   "runs/s2i/remote/best.pt": {
+    "success": 0.575,
+    "failures": 425,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 16,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 43
+      }
+     },
+     "leg2": {
+      "gate": {
+       "HIT_GATE": 87,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg3": {
+      "gate": {
+       "HIT_GATE": 98,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg4": {
+      "gate": {
+       "HIT_GATE": 91,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg5": {
+      "gate": {
+       "HIT_GATE": 81,
+       "MISSED_GATE": 1
+      }
+     }
+    },
+    "by_place": {
+     "gap": {},
+     "gate": {
+      "HIT_GATE": 416,
+      "MISSED_GATE": 9
+     },
+     "other": {}
+    },
+    "hit_gate_bar": {
+     "side": 343,
+     "top": 38,
+     "bottom": 35
+    },
+    "hit_gate_median_speed": 23.1,
+    "hit_gate_after_pair_on_leg": 400
+   },
+   "runs/s2o/last.pt": {
+    "success": 0.491,
+    "failures": 509,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 17,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 66
+      }
+     },
+     "leg2": {
+      "gate": {
+       "HIT_GATE": 115,
+       "MISSED_GATE": 8
+      }
+     },
+     "leg3": {
+      "gate": {
+       "HIT_GATE": 93,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg4": {
+      "gate": {
+       "HIT_GATE": 102,
+       "MISSED_GATE": 5
+      }
+     },
+     "leg5": {
+      "gate": {
+       "HIT_GATE": 94
+      }
+     }
+    },
+    "by_place": {
+     "gap": {},
+     "gate": {
+      "HIT_GATE": 488,
+      "HIT_GROUND": 1,
+      "MISSED_GATE": 16
+     },
+     "other": {
+      "HIT_GROUND": 4
+     }
+    },
+    "hit_gate_bar": {
+     "side": 351,
+     "top": 117,
+     "bottom": 20
+    },
+    "hit_gate_median_speed": 24.4,
+    "hit_gate_after_pair_on_leg": 471
+   },
+   "runs/s2q/best.pt": {
+    "success": 0.538,
+    "failures": 462,
+    "by_leg": {
+     "leg0": {
+      "gate": {
+       "HIT_GATE": 15,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg1": {
+      "gate": {
+       "HIT_GATE": 70
+      }
+     },
+     "leg2": {
+      "gate": {
+       "HIT_GATE": 99,
+       "MISSED_GATE": 1
+      }
+     },
+     "leg3": {
+      "gate": {
+       "HIT_GATE": 88,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg4": {
+      "gate": {
+       "HIT_GATE": 86,
+       "MISSED_GATE": 2
+      }
+     },
+     "leg5": {
+      "gate": {
+       "HIT_GATE": 95
+      }
+     }
+    },
+    "by_place": {
+     "gap": {},
+     "gate": {
+      "HIT_GATE": 453,
+      "MISSED_GATE": 6
+     },
+     "other": {
+      "HIT_GROUND": 3
+     }
+    },
+    "hit_gate_bar": {
+     "side": 320,
+     "top": 110,
+     "bottom": 23
+    },
+    "hit_gate_median_speed": 24.4,
+    "hit_gate_after_pair_on_leg": 438
+   },
+   "flips": {
+    "runs/s2i/remote/best.pt -> runs/s2o/last.pt": {
+     "lost": 175,
+     "gained": 91
+    },
+    "runs/s2i/remote/best.pt -> runs/s2q/best.pt": {
+     "lost": 138,
+     "gained": 101
+    }
+   }
+  }
+ }
+}

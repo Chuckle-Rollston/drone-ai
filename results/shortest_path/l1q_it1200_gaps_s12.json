@@ -1,0 +1,90 @@
+{
+ "checkpoint": "runs/l1q/best.pt",
+ "seed": 12,
+ "difficulty": 1.0,
+ "phys": [],
+ "rows": {
+  "1.2": {
+   "width": "1.2",
+   "episodes": 2000,
+   "success": 0.7315,
+   "crash": 0.268,
+   "cylinder_crash": 0.2055,
+   "lap": 4.588489055633545,
+   "s_per_gate": 0.764748215675354,
+   "pairs_reached": 8187,
+   "fail_reasons": {
+    "1": 124,
+    "2": 411,
+    "4": 1,
+    "6": 1
+   },
+   "through": 0.0,
+   "median_abs_offset": 1.709198236465454
+  },
+  "1.5": {
+   "width": "1.5",
+   "episodes": 2000,
+   "success": 0.9955,
+   "crash": 0.0045,
+   "cylinder_crash": 0.0025,
+   "lap": 3.7338826656341553,
+   "s_per_gate": 0.6223137378692627,
+   "pairs_reached": 9979,
+   "fail_reasons": {
+    "1": 4,
+    "2": 5
+   },
+   "through": 1.0,
+   "median_abs_offset": 0.09184786677360535
+  },
+  "2": {
+   "width": "2",
+   "episodes": 2000,
+   "success": 0.9965,
+   "crash": 0.0035,
+   "cylinder_crash": 0.0015,
+   "lap": 3.7172152996063232,
+   "s_per_gate": 0.6195358633995056,
+   "pairs_reached": 9983,
+   "fail_reasons": {
+    "1": 4,
+    "2": 3
+   },
+   "through": 1.0,
+   "median_abs_offset": 0.0970144271850586
+  },
+  "3": {
+   "width": "3",
+   "episodes": 2000,
+   "success": 0.9985,
+   "crash": 0.0015,
+   "cylinder_crash": 0.0,
+   "lap": 3.6919779777526855,
+   "s_per_gate": 0.6153296232223511,
+   "pairs_reached": 9990,
+   "fail_reasons": {
+    "1": 3
+   },
+   "through": 1.0,
+   "median_abs_offset": 0.10521730035543442
+  },
+  "none": {
+   "width": "none",
+   "episodes": 2000,
+   "success": 0.9705,
+   "crash": 0.027,
+   "cylinder_crash": 0.0,
+   "lap": 3.5638327598571777,
+   "s_per_gate": 0.5939721465110779,
+   "pairs_reached": 9905,
+   "fail_reasons": {
+    "1": 51,
+    "4": 3,
+    "6": 5
+   },
+   "through": 0.9947501261988895,
+   "median_abs_offset": 0.2666032016277313
+  }
+ }
+}

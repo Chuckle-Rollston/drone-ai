@@ -1,0 +1,133 @@
+{
+ "machine": "Charless-Mac-Studio.local",
+ "rows": [
+  {
+   "envs": 512,
+   "course": "two-gate",
+   "window": false,
+   "visuals": "plain",
+   "ms_per_frame": 10.4,
+   "ms_per_step": 5.2
+  },
+  {
+   "envs": 512,
+   "course": "two-gate",
+   "window": false,
+   "visuals": "numbers",
+   "ms_per_frame": 13.3,
+   "ms_per_step": 6.7
+  },
+  {
+   "envs": 512,
+   "course": "two-gate",
+   "window": false,
+   "visuals": "numbers+leds",
+   "ms_per_frame": 16.2,
+   "ms_per_step": 8.1
+  },
+  {
+   "envs": 512,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "plain",
+   "ms_per_frame": 180.5,
+   "ms_per_step": 90.3
+  },
+  {
+   "envs": 512,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers",
+   "ms_per_frame": 211.6,
+   "ms_per_step": 105.8
+  },
+  {
+   "envs": 512,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers+leds",
+   "ms_per_frame": 216.3,
+   "ms_per_step": 108.1
+  },
+  {
+   "envs": 512,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers+leds near 10/4",
+   "ms_per_frame": 96.5,
+   "ms_per_step": 48.2
+  },
+  {
+   "envs": 512,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers+leds near 8/3",
+   "ms_per_frame": 77.3,
+   "ms_per_step": 38.7
+  },
+  {
+   "envs": 1024,
+   "course": "two-gate",
+   "window": false,
+   "visuals": "plain",
+   "ms_per_frame": 19.6,
+   "ms_per_step": 9.8
+  },
+  {
+   "envs": 1024,
+   "course": "two-gate",
+   "window": false,
+   "visuals": "numbers",
+   "ms_per_frame": 24.9,
+   "ms_per_step": 12.4
+  },
+  {
+   "envs": 1024,
+   "course": "two-gate",
+   "window": false,
+   "visuals": "numbers+leds",
+   "ms_per_frame": 30.0,
+   "ms_per_step": 15.0
+  },
+  {
+   "envs": 1024,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "plain",
+   "ms_per_frame": 432.8,
+   "ms_per_step": 216.4
+  },
+  {
+   "envs": 1024,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers",
+   "ms_per_frame": 445.3,
+   "ms_per_step": 222.7
+  },
+  {
+   "envs": 1024,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers+leds",
+   "ms_per_frame": 428.8,
+   "ms_per_step": 214.4
+  },
+  {
+   "envs": 1024,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers+leds near 10/4",
+   "ms_per_frame": 192.7,
+   "ms_per_step": 96.3
+  },
+  {
+   "envs": 1024,
+   "course": "s2f-long",
+   "window": true,
+   "visuals": "numbers+leds near 8/3",
+   "ms_per_frame": 152.2,
+   "ms_per_step": 76.1
+  }
+ ]
+}

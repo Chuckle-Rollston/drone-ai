@@ -1,0 +1,132 @@
+{
+ "runs/s2g/best.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "device": "mps",
+  "img": 96,
+  "params": 2149024,
+  "envs1": {
+   "ms_per_step_mean": 7.898,
+   "ms_per_step_median": 2.042,
+   "ms_per_frame_step": 13.93,
+   "cnn_ms_one_frame": 0.264
+  },
+  "envs64": {
+   "ms_per_step_mean": 9.734,
+   "ms_per_step_median": 3.673,
+   "ms_per_frame_step": 17.17,
+   "cnn_ms_one_frame": 0.282
+  },
+  "envs512": {
+   "ms_per_step_mean": 54.507,
+   "ms_per_step_median": 2.914,
+   "ms_per_frame_step": 106.341,
+   "cnn_ms_one_frame": 0.277
+  },
+  "mps_driver_gb_after": 3.47,
+  "peak_rss_gb": 1.12
+ },
+ "runs/s2h/best.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "device": "mps",
+  "img": 192,
+  "params": 2158975,
+  "envs1": {
+   "ms_per_step_mean": 7.855,
+   "ms_per_step_median": 2.462,
+   "ms_per_frame_step": 13.77,
+   "cnn_ms_one_frame": 0.424
+  },
+  "envs64": {
+   "ms_per_step_mean": 11.449,
+   "ms_per_step_median": 3.569,
+   "ms_per_frame_step": 20.344,
+   "cnn_ms_one_frame": 0.432
+  },
+  "envs512": {
+   "ms_per_step_mean": 65.785,
+   "ms_per_step_median": 3.714,
+   "ms_per_frame_step": 128.532,
+   "cnn_ms_one_frame": 0.429
+  },
+  "mps_driver_gb_after": 5.83,
+  "peak_rss_gb": 1.12
+ },
+ "runs/s2i/remote/best.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "device": "mps",
+  "img": 96,
+  "params": 2149024,
+  "envs1": {
+   "ms_per_step_mean": 8.021,
+   "ms_per_step_median": 2.883,
+   "ms_per_frame_step": 14.12,
+   "cnn_ms_one_frame": 0.26
+  },
+  "envs64": {
+   "ms_per_step_mean": 10.049,
+   "ms_per_step_median": 3.138,
+   "ms_per_frame_step": 17.809,
+   "cnn_ms_one_frame": 0.267
+  },
+  "envs512": {
+   "ms_per_step_mean": 57.484,
+   "ms_per_step_median": 3.395,
+   "ms_per_frame_step": 112.202,
+   "cnn_ms_one_frame": 0.263
+  },
+  "mps_driver_gb_after": 5.84,
+  "peak_rss_gb": 1.12
+ },
+ "runs/s2h/ckpt_00500.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "device": "mps",
+  "img": 192,
+  "params": 2158975,
+  "envs1": {
+   "ms_per_step_mean": 7.877,
+   "ms_per_step_median": 2.073,
+   "ms_per_frame_step": 13.886,
+   "cnn_ms_one_frame": 0.431
+  },
+  "envs64": {
+   "ms_per_step_mean": 10.551,
+   "ms_per_step_median": 2.834,
+   "ms_per_frame_step": 18.845,
+   "cnn_ms_one_frame": 0.446
+  },
+  "envs512": {
+   "ms_per_step_mean": 61.715,
+   "ms_per_step_median": 2.805,
+   "ms_per_frame_step": 120.921,
+   "cnn_ms_one_frame": 0.429
+  },
+  "mps_driver_gb_after": 5.75,
+  "peak_rss_gb": 0.67
+ },
+ "runs/s2i/remote/ckpt_00500.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "device": "mps",
+  "img": 96,
+  "params": 2149024,
+  "envs1": {
+   "ms_per_step_mean": 8.08,
+   "ms_per_step_median": 2.044,
+   "ms_per_frame_step": 14.276,
+   "cnn_ms_one_frame": 0.273
+  },
+  "envs64": {
+   "ms_per_step_mean": 9.764,
+   "ms_per_step_median": 2.98,
+   "ms_per_frame_step": 17.231,
+   "cnn_ms_one_frame": 0.274
+  },
+  "envs512": {
+   "ms_per_step_mean": 54.453,
+   "ms_per_step_median": 2.97,
+   "ms_per_frame_step": 106.276,
+   "cnn_ms_one_frame": 0.272
+  },
+  "mps_driver_gb_after": 5.82,
+  "peak_rss_gb": 0.68
+ }
+}

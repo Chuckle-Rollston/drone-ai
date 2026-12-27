@@ -1,0 +1,600 @@
+{
+ "runs/s2f/best.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "visuals": "numbered orange + LEDs",
+  "two_s11": {
+   "success_rate": 0.232,
+   "crash_rate": 0.7375,
+   "miss_rate": 0.0305,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.832,
+   "avg_lap_s": 1.5392240285873413,
+   "fail_reasons": {
+    "1": 438,
+    "2": 582,
+    "3": 398,
+    "4": 26,
+    "5": 31,
+    "6": 61
+   },
+   "seconds": 63
+  },
+  "two_s12": {
+   "success_rate": 0.227,
+   "crash_rate": 0.736,
+   "miss_rate": 0.037,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.8315,
+   "avg_lap_s": 1.5429515838623047,
+   "fail_reasons": {
+    "1": 438,
+    "2": 573,
+    "3": 406,
+    "4": 22,
+    "5": 33,
+    "6": 74
+   },
+   "seconds": 42
+  },
+  "long_s11": {
+   "success_rate": 0.0435,
+   "crash_rate": 0.9165,
+   "miss_rate": 0.04,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.927,
+   "avg_lap_s": 3.363907814025879,
+   "gate_pass_rate": 0.6597901476080384,
+   "s_per_gate": 0.8091585040092468,
+   "fail_reasons": {
+    "1": 569,
+    "2": 865,
+    "3": 399,
+    "6": 80
+   },
+   "seconds": 236
+  },
+  "gen2_s11": {
+   "success_rate": 0.047,
+   "crash_rate": 0.922,
+   "miss_rate": 0.031,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.9335,
+   "avg_lap_s": 3.409467935562134,
+   "gate_pass_rate": 0.6547101449275362,
+   "s_per_gate": 0.803381085395813,
+   "fail_reasons": {
+    "1": 562,
+    "2": 913,
+    "3": 363,
+    "4": 3,
+    "5": 3,
+    "6": 62
+   },
+   "seconds": 329
+  },
+  "gap1.2_s11": {
+   "success_rate": 0.197,
+   "crash_rate": 0.796,
+   "miss_rate": 0.007,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.986,
+   "avg_lap_s": 4.064010143280029,
+   "gate_pass_rate": 0.8071565802113353,
+   "s_per_gate": 0.6773350238800049,
+   "fail_reasons": {
+    "1": 206,
+    "2": 590,
+    "6": 7
+   },
+   "through": 0.9992229992229992,
+   "cylinder_crash": 0.59,
+   "seconds": 146
+  },
+  "gap2.0_s11": {
+   "success_rate": 0.448,
+   "crash_rate": 0.54,
+   "miss_rate": 0.012,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.986,
+   "avg_lap_s": 4.068504333496094,
+   "gate_pass_rate": 0.8880778588807786,
+   "s_per_gate": 0.6780840158462524,
+   "fail_reasons": {
+    "1": 435,
+    "2": 99,
+    "4": 6,
+    "6": 12
+   },
+   "through": 0.9992152759612869,
+   "cylinder_crash": 0.099,
+   "seconds": 109
+  },
+  "gap3.0_s11": {
+   "success_rate": 0.452,
+   "crash_rate": 0.535,
+   "miss_rate": 0.013,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.981,
+   "avg_lap_s": 4.1149115562438965,
+   "gate_pass_rate": 0.8877968877968878,
+   "s_per_gate": 0.6858185529708862,
+   "fail_reasons": {
+    "1": 526,
+    "2": 7,
+    "4": 2,
+    "6": 13
+   },
+   "through": 0.9994830705608685,
+   "cylinder_crash": 0.007,
+   "seconds": 116
+  }
+ },
+ "runs/s2e/best.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "visuals": "numbered orange + LEDs",
+  "two_s11": {
+   "success_rate": 0.4495,
+   "crash_rate": 0.5345,
+   "miss_rate": 0.016,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.782,
+   "avg_lap_s": 1.886440396308899,
+   "fail_reasons": {
+    "1": 617,
+    "2": 222,
+    "3": 97,
+    "4": 77,
+    "5": 56,
+    "6": 31,
+    "7": 1
+   },
+   "seconds": 35
+  },
+  "two_s12": {
+   "success_rate": 0.4545,
+   "crash_rate": 0.532,
+   "miss_rate": 0.0135,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.784,
+   "avg_lap_s": 1.898844838142395,
+   "fail_reasons": {
+    "1": 629,
+    "2": 197,
+    "3": 118,
+    "4": 56,
+    "5": 64,
+    "6": 26,
+    "7": 1
+   },
+   "seconds": 49
+  },
+  "long_s11": {
+   "success_rate": 0.038,
+   "crash_rate": 0.8705,
+   "miss_rate": 0.0915,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.859,
+   "avg_lap_s": 3.239736795425415,
+   "gate_pass_rate": 0.63,
+   "s_per_gate": 0.8906121253967285,
+   "fail_reasons": {
+    "1": 1154,
+    "2": 398,
+    "3": 169,
+    "4": 19,
+    "5": 1,
+    "6": 183
+   },
+   "seconds": 291
+  },
+  "gen2_s11": {
+   "success_rate": 0.0265,
+   "crash_rate": 0.8845,
+   "miss_rate": 0.0885,
+   "timeout_rate": 0.0005,
+   "gate1_rate": 0.831,
+   "avg_lap_s": 3.2609434127807617,
+   "gate_pass_rate": 0.5793907971484121,
+   "s_per_gate": 0.9431198835372925,
+   "fail_reasons": {
+    "0": 1,
+    "1": 1052,
+    "2": 518,
+    "3": 158,
+    "4": 29,
+    "5": 12,
+    "6": 176,
+    "7": 1
+   },
+   "seconds": 406
+  },
+  "gap1.2_s11": {
+   "success_rate": 0.038,
+   "crash_rate": 0.92,
+   "miss_rate": 0.042,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.836,
+   "avg_lap_s": 5.051316261291504,
+   "gate_pass_rate": 0.6497997815799054,
+   "s_per_gate": 0.8418859243392944,
+   "fail_reasons": {
+    "1": 768,
+    "2": 143,
+    "4": 7,
+    "5": 2,
+    "6": 42
+   },
+   "through": 0.03699059561128527,
+   "cylinder_crash": 0.143,
+   "seconds": 177
+  },
+  "gap2.0_s11": {
+   "success_rate": 0.027,
+   "crash_rate": 0.925,
+   "miss_rate": 0.048,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.842,
+   "avg_lap_s": 5.198517799377441,
+   "gate_pass_rate": 0.6336596385542169,
+   "s_per_gate": 0.8664197325706482,
+   "fail_reasons": {
+    "1": 728,
+    "2": 190,
+    "4": 4,
+    "5": 3,
+    "6": 48
+   },
+   "through": 0.05437026841018582,
+   "cylinder_crash": 0.19,
+   "seconds": 137
+  },
+  "gap3.0_s11": {
+   "success_rate": 0.013,
+   "crash_rate": 0.944,
+   "miss_rate": 0.043,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.848,
+   "avg_lap_s": 5.096922874450684,
+   "gate_pass_rate": 0.6097271648873073,
+   "s_per_gate": 0.8494871854782104,
+   "fail_reasons": {
+    "1": 666,
+    "2": 267,
+    "4": 9,
+    "5": 2,
+    "6": 43
+   },
+   "through": 0.11182622687047465,
+   "cylinder_crash": 0.267,
+   "seconds": 164
+  }
+ },
+ "checkpoints/student.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "visuals": "plain",
+  "two_s11": {
+   "success_rate": 0.78,
+   "crash_rate": 0.219,
+   "miss_rate": 0.001,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.9155,
+   "avg_lap_s": 1.7232691049575806,
+   "fail_reasons": {
+    "1": 232,
+    "2": 118,
+    "3": 79,
+    "4": 2,
+    "5": 7,
+    "6": 2
+   },
+   "seconds": 46
+  },
+  "two_s12": {
+   "success_rate": 0.791,
+   "crash_rate": 0.2065,
+   "miss_rate": 0.0025,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.917,
+   "avg_lap_s": 1.7228572368621826,
+   "fail_reasons": {
+    "1": 205,
+    "2": 116,
+    "3": 83,
+    "4": 4,
+    "5": 5,
+    "6": 5
+   },
+   "seconds": 46
+  },
+  "long_s11": {
+   "success_rate": 0.0,
+   "crash_rate": 0.45,
+   "miss_rate": 0.55,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.798,
+   "avg_lap_s": null,
+   "gate_pass_rate": 0.4513031550068587,
+   "s_per_gate": null,
+   "fail_reasons": {
+    "1": 452,
+    "2": 203,
+    "3": 50,
+    "4": 193,
+    "5": 2,
+    "6": 1100
+   },
+   "seconds": 1178
+  }
+ },
+ "runs/s2g/part1/best_it100.pt (s2g stopped at it 150 by memory guard)": {
+  "machine": "Charless-Mac-Studio.local",
+  "visuals": "numbered orange + LEDs",
+  "two_s11": {
+   "success_rate": 0.147,
+   "crash_rate": 0.7975,
+   "miss_rate": 0.0545,
+   "timeout_rate": 0.001,
+   "gate1_rate": 0.7725,
+   "avg_lap_s": 1.528707504272461,
+   "fail_reasons": {
+    "0": 2,
+    "1": 607,
+    "2": 593,
+    "3": 348,
+    "4": 17,
+    "5": 30,
+    "6": 109
+   },
+   "seconds": 68
+  },
+  "two_s12": {
+   "success_rate": 0.1265,
+   "crash_rate": 0.818,
+   "miss_rate": 0.0545,
+   "timeout_rate": 0.001,
+   "gate1_rate": 0.7625,
+   "avg_lap_s": 1.5190118551254272,
+   "fail_reasons": {
+    "0": 2,
+    "1": 588,
+    "2": 623,
+    "3": 384,
+    "4": 15,
+    "5": 26,
+    "6": 109
+   },
+   "seconds": 81
+  },
+  "long_s11": {
+   "success_rate": 0.006,
+   "crash_rate": 0.9065,
+   "miss_rate": 0.0875,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.882,
+   "avg_lap_s": 2.7966668605804443,
+   "gate_pass_rate": 0.5721050365906156,
+   "s_per_gate": 0.8211805820465088,
+   "fail_reasons": {
+    "1": 753,
+    "2": 772,
+    "3": 282,
+    "4": 5,
+    "5": 1,
+    "6": 174,
+    "7": 1
+   },
+   "seconds": 187
+  },
+  "gen2_s11": {
+   "success_rate": 0.0105,
+   "crash_rate": 0.916,
+   "miss_rate": 0.0735,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.8835,
+   "avg_lap_s": 2.780951976776123,
+   "gate_pass_rate": 0.5679039301310044,
+   "s_per_gate": 0.8004364967346191,
+   "fail_reasons": {
+    "1": 718,
+    "2": 787,
+    "3": 301,
+    "4": 18,
+    "5": 8,
+    "6": 147
+   },
+   "seconds": 558
+  },
+  "gap1.2_s11": {
+   "success_rate": 0.013,
+   "crash_rate": 0.954,
+   "miss_rate": 0.033,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.961,
+   "avg_lap_s": 4.2969231605529785,
+   "gate_pass_rate": 0.6501240694789082,
+   "s_per_gate": 0.7161538004875183,
+   "fail_reasons": {
+    "1": 276,
+    "2": 678,
+    "6": 33
+   },
+   "through": 0.9799126637554585,
+   "cylinder_crash": 0.678,
+   "seconds": 89
+  },
+  "gap2.0_s11": {
+   "success_rate": 0.067,
+   "crash_rate": 0.878,
+   "miss_rate": 0.055,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.96,
+   "avg_lap_s": 4.196268558502197,
+   "gate_pass_rate": 0.7325114678899083,
+   "s_per_gate": 0.6993780732154846,
+   "fail_reasons": {
+    "1": 590,
+    "2": 282,
+    "4": 5,
+    "5": 1,
+    "6": 55
+   },
+   "through": 0.9914066033469019,
+   "cylinder_crash": 0.282,
+   "seconds": 139
+  },
+  "gap3.0_s11": {
+   "success_rate": 0.092,
+   "crash_rate": 0.832,
+   "miss_rate": 0.076,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.966,
+   "avg_lap_s": 4.279456615447998,
+   "gate_pass_rate": 0.7486853030722391,
+   "s_per_gate": 0.7132427096366882,
+   "fail_reasons": {
+    "1": 759,
+    "2": 69,
+    "4": 4,
+    "6": 76
+   },
+   "through": 0.9980345911949685,
+   "cylinder_crash": 0.069,
+   "seconds": 200
+  }
+ },
+ "runs/s2g/best.pt": {
+  "machine": "Charless-Mac-Studio.local",
+  "visuals": "numbered orange + LEDs",
+  "two_s11": {
+   "success_rate": 0.213,
+   "crash_rate": 0.7615,
+   "miss_rate": 0.025,
+   "timeout_rate": 0.0005,
+   "gate1_rate": 0.8255,
+   "avg_lap_s": 1.5332159996032715,
+   "fail_reasons": {
+    "0": 1,
+    "1": 518,
+    "2": 602,
+    "3": 360,
+    "4": 20,
+    "5": 23,
+    "6": 50
+   },
+   "seconds": 51
+  },
+  "two_s12": {
+   "success_rate": 0.228,
+   "crash_rate": 0.744,
+   "miss_rate": 0.028,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.825,
+   "avg_lap_s": 1.531951665878296,
+   "fail_reasons": {
+    "1": 489,
+    "2": 564,
+    "3": 383,
+    "4": 24,
+    "5": 28,
+    "6": 56
+   },
+   "seconds": 41
+  },
+  "long_s11": {
+   "success_rate": 0.0365,
+   "crash_rate": 0.93,
+   "miss_rate": 0.0335,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.9395,
+   "avg_lap_s": 3.1464383602142334,
+   "gate_pass_rate": 0.6542257312040194,
+   "s_per_gate": 0.7878085374832153,
+   "fail_reasons": {
+    "1": 598,
+    "2": 891,
+    "3": 368,
+    "4": 3,
+    "6": 67
+   },
+   "seconds": 207
+  },
+  "gen2_s11": {
+   "success_rate": 0.047,
+   "crash_rate": 0.9225,
+   "miss_rate": 0.0305,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.9325,
+   "avg_lap_s": 3.3996808528900146,
+   "gate_pass_rate": 0.6542089985486212,
+   "s_per_gate": 0.7980669736862183,
+   "fail_reasons": {
+    "1": 567,
+    "2": 903,
+    "3": 363,
+    "4": 8,
+    "5": 4,
+    "6": 60,
+    "7": 1
+   },
+   "seconds": 231
+  },
+  "gap1.2_s11": {
+   "success_rate": 0.194,
+   "crash_rate": 0.802,
+   "miss_rate": 0.004,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.976,
+   "avg_lap_s": 4.15221643447876,
+   "gate_pass_rate": 0.7982478097622028,
+   "s_per_gate": 0.6920360922813416,
+   "fail_reasons": {
+    "1": 196,
+    "2": 604,
+    "4": 2,
+    "6": 4
+   },
+   "through": 0.996232733361239,
+   "cylinder_crash": 0.604,
+   "seconds": 70
+  },
+  "gap2.0_s11": {
+   "success_rate": 0.461,
+   "crash_rate": 0.531,
+   "miss_rate": 0.008,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.972,
+   "avg_lap_s": 4.12227725982666,
+   "gate_pass_rate": 0.8903580146460537,
+   "s_per_gate": 0.687046229839325,
+   "fail_reasons": {
+    "1": 425,
+    "2": 96,
+    "4": 10,
+    "6": 8
+   },
+   "through": 0.9994746519569214,
+   "cylinder_crash": 0.096,
+   "seconds": 87
+  },
+  "gap3.0_s11": {
+   "success_rate": 0.469,
+   "crash_rate": 0.518,
+   "miss_rate": 0.013,
+   "timeout_rate": 0.0,
+   "gate1_rate": 0.971,
+   "avg_lap_s": 4.144797325134277,
+   "gate_pass_rate": 0.8921389396709324,
+   "s_per_gate": 0.6907995343208313,
+   "fail_reasons": {
+    "1": 509,
+    "2": 4,
+    "4": 5,
+    "6": 12,
+    "7": 1
+   },
+   "through": 1.0,
+   "cylinder_crash": 0.004,
+   "seconds": 79
+  }
+ }
+}

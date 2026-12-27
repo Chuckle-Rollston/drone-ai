@@ -6,7 +6,19 @@ from .env import RaceEnv
 
 @torch.no_grad()
 def evaluate(policy, episodes=100, difficulty=1.0, device="mps", seed=12345, env_cfg=None, course_cfg=None, record=False, params=None):
-    """policy(env, obs) -> action (N,4). Returns a metrics dict (and per-step records if record=True)."""
+    """policy(env, obs) -> action (N,4). Returns a metrics dict (and per-step records if record=True). A policy may carry
+    env_overrides (EnvCfg fields its observation needs, e.g. route_obs); they are applied to env_cfg."""
+    if getattr(policy, "env_overrides", None):
+        import dataclasses
+        from .env import EnvCfg
+        from .track import TrackCfg
+        ov = dict(policy.env_overrides)
+        assert isinstance(course_cfg, TrackCfg) or set(ov) <= {"safety", "safety_fixed", "safety_obs"}, \
+            "this policy observes the reference route, which exists on long tracks only"
+        tk = {k: ov.pop(k) for k in ("ref_inflate", "ref_inflate_min") if k in ov}   # TrackCfg fields
+        if tk:
+            course_cfg = dataclasses.replace(course_cfg, **tk)
+        env_cfg = dataclasses.replace(env_cfg or EnvCfg(), **ov)
     env = RaceEnv(episodes, device, env_cfg, course_cfg, params, seed=seed, auto_reset=False)
     env.fixed_difficulty = difficulty
     env.reset_mask(torch.ones(episodes, dtype=torch.bool, device=env.device))

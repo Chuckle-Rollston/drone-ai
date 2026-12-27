@@ -1,0 +1,407 @@
+{
+ "runs/l1u/best.pt": {
+  "gap_control_empty": {
+   "failures": 452,
+   "rate": 0.226,
+   "by_reason": {
+    "HIT_GATE": 333,
+    "MISSED_GATE": 77,
+    "HIT_GROUND": 40,
+    "NONE (no crash: braking rule / timeout)": 2
+   },
+   "by_gate": {
+    "after last": 16,
+    "next gate 1": 5,
+    "next gate 2": 15,
+    "next gate 3": 102,
+    "next gate 4": 77,
+    "next gate 5": 198,
+    "next gate 6": 39
+   },
+   "speed_median": 22.600000381469727,
+   "speed_quartiles": [
+    20.5,
+    24.6
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 5": 162,
+    "HIT_GATE @ 3": 81,
+    "HIT_GATE @ 6": 38,
+    "HIT_GATE @ 4": 36,
+    "MISSED_GATE @ 5": 33,
+    "MISSED_GATE @ 4": 24,
+    "HIT_GROUND @ 4": 17,
+    "MISSED_GATE @ 3": 15
+   },
+   "success": 0.774,
+   "s_per_gate": 0.6090804934501648,
+   "avg_top_speed": 26.744930267333984
+  },
+  "media": [
+   {
+    "file": "failure_1.mp4",
+    "ep": 6,
+    "reason": "HIT_GATE",
+    "gates_passed": 4,
+    "after_last": false,
+    "speed": 23.13,
+    "z": 2.86
+   },
+   {
+    "file": "failure_2.mp4",
+    "ep": 12,
+    "reason": "MISSED_GATE",
+    "gates_passed": 3,
+    "after_last": false,
+    "speed": 23.74,
+    "z": 0.72
+   },
+   {
+    "file": "failure_3.mp4",
+    "ep": 164,
+    "reason": "HIT_GROUND",
+    "gates_passed": 3,
+    "after_last": false,
+    "speed": 18.49,
+    "z": 0.23
+   }
+  ],
+  "random_hard_obstacles_on": {
+   "failures": 135,
+   "rate": 0.0675,
+   "by_reason": {
+    "HIT_GATE": 80,
+    "HIT_CYLINDER": 29,
+    "HIT_BOX": 20,
+    "HIT_GROUND": 6
+   },
+   "by_gate": {
+    "after last": 7,
+    "next gate 1": 4,
+    "next gate 10": 7,
+    "next gate 11": 1,
+    "next gate 2": 24,
+    "next gate 3": 17,
+    "next gate 4": 16,
+    "next gate 5": 23,
+    "next gate 6": 13,
+    "next gate 7": 9,
+    "next gate 8": 6,
+    "next gate 9": 8
+   },
+   "speed_median": 16.579999923706055,
+   "speed_quartiles": [
+    14.2,
+    18.5
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 2": 19,
+    "HIT_GATE @ 5": 16,
+    "HIT_GATE @ 3": 10,
+    "HIT_GATE @ 4": 8,
+    "HIT_CYLINDER @ 4": 6,
+    "HIT_GROUND @ after last": 6,
+    "HIT_GATE @ 9": 6,
+    "HIT_GATE @ 7": 5
+   },
+   "success": 0.9325,
+   "s_per_gate": 0.8158403038978577,
+   "avg_top_speed": 23.318553924560547
+  },
+  "random_hard_obstacles_off": {
+   "failures": 1546,
+   "rate": 0.773,
+   "by_reason": {
+    "HIT_GATE": 963,
+    "MISSED_GATE": 359,
+    "HIT_GROUND": 220,
+    "OUT_OF_BOUNDS": 3,
+    "NONE (no crash: braking rule / timeout)": 1
+   },
+   "by_gate": {
+    "after last": 24,
+    "next gate 1": 7,
+    "next gate 10": 10,
+    "next gate 11": 10,
+    "next gate 2": 428,
+    "next gate 3": 442,
+    "next gate 4": 258,
+    "next gate 5": 153,
+    "next gate 6": 100,
+    "next gate 7": 63,
+    "next gate 8": 32,
+    "next gate 9": 19
+   },
+   "speed_median": 17.84000015258789,
+   "speed_quartiles": [
+    14.4,
+    20.7
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 2": 300,
+    "HIT_GATE @ 3": 260,
+    "HIT_GATE @ 4": 148,
+    "MISSED_GATE @ 3": 124,
+    "HIT_GATE @ 5": 89,
+    "MISSED_GATE @ 4": 76,
+    "MISSED_GATE @ 2": 74,
+    "HIT_GATE @ 6": 69
+   },
+   "success": 0.227,
+   "s_per_gate": 0.7840992212295532,
+   "avg_top_speed": 23.016651153564453
+  }
+ },
+ "runs/l1t/best.pt": {
+  "gap_control_empty": {
+   "failures": 83,
+   "rate": 0.0415,
+   "by_reason": {
+    "HIT_GATE": 70,
+    "MISSED_GATE": 6,
+    "HIT_GROUND": 5,
+    "OUT_OF_BOUNDS": 2
+   },
+   "by_gate": {
+    "after last": 9,
+    "next gate 1": 10,
+    "next gate 2": 9,
+    "next gate 4": 11,
+    "next gate 5": 36,
+    "next gate 6": 8
+   },
+   "speed_median": 21.510000228881836,
+   "speed_quartiles": [
+    17.9,
+    23.8
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 5": 33,
+    "HIT_GATE @ 1": 10,
+    "HIT_GATE @ 2": 9,
+    "HIT_GATE @ 4": 9,
+    "HIT_GATE @ 6": 7,
+    "HIT_GROUND @ after last": 5,
+    "MISSED_GATE @ 5": 3,
+    "MISSED_GATE @ 4": 2
+   },
+   "success": 0.9585,
+   "s_per_gate": 0.5878447890281677,
+   "avg_top_speed": 27.47519874572754
+  },
+  "random_hard_obstacles_on": {
+   "failures": 292,
+   "rate": 0.146,
+   "by_reason": {
+    "HIT_CYLINDER": 120,
+    "HIT_GATE": 88,
+    "HIT_BOX": 80,
+    "HIT_GROUND": 3,
+    "MISSED_GATE": 1
+   },
+   "by_gate": {
+    "next gate 1": 15,
+    "next gate 10": 11,
+    "next gate 11": 5,
+    "next gate 12": 3,
+    "next gate 2": 43,
+    "next gate 3": 56,
+    "next gate 4": 44,
+    "next gate 5": 34,
+    "next gate 6": 26,
+    "next gate 7": 26,
+    "next gate 8": 17,
+    "next gate 9": 12
+   },
+   "speed_median": 17.219999313354492,
+   "speed_quartiles": [
+    14.3,
+    19.6
+   ],
+   "by_reason_gate": {
+    "HIT_CYLINDER @ 3": 27,
+    "HIT_CYLINDER @ 5": 17,
+    "HIT_GATE @ 2": 17,
+    "HIT_CYLINDER @ 2": 16,
+    "HIT_GATE @ 4": 16,
+    "HIT_BOX @ 3": 16,
+    "HIT_GATE @ 1": 15,
+    "HIT_CYLINDER @ 6": 15
+   },
+   "success": 0.854,
+   "s_per_gate": 0.7828373908996582,
+   "avg_top_speed": 23.42726707458496
+  },
+  "random_hard_obstacles_off": {
+   "failures": 681,
+   "rate": 0.3405,
+   "by_reason": {
+    "HIT_GATE": 582,
+    "MISSED_GATE": 60,
+    "HIT_GROUND": 34,
+    "OUT_OF_BOUNDS": 5
+   },
+   "by_gate": {
+    "after last": 14,
+    "next gate 1": 27,
+    "next gate 10": 28,
+    "next gate 11": 14,
+    "next gate 12": 1,
+    "next gate 2": 79,
+    "next gate 3": 132,
+    "next gate 4": 110,
+    "next gate 5": 86,
+    "next gate 6": 57,
+    "next gate 7": 71,
+    "next gate 8": 32,
+    "next gate 9": 30
+   },
+   "speed_median": 20.100000381469727,
+   "speed_quartiles": [
+    16.5,
+    22.8
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 3": 113,
+    "HIT_GATE @ 4": 93,
+    "HIT_GATE @ 5": 78,
+    "HIT_GATE @ 2": 75,
+    "HIT_GATE @ 7": 60,
+    "HIT_GATE @ 6": 47,
+    "HIT_GATE @ 8": 28,
+    "HIT_GATE @ 1": 27
+   },
+   "success": 0.6595,
+   "s_per_gate": 0.7172458171844482,
+   "avg_top_speed": 25.09648895263672
+  }
+ },
+ "checkpoints/teacher_long.pt": {
+  "gap_control_empty": {
+   "failures": 340,
+   "rate": 0.17,
+   "by_reason": {
+    "HIT_GATE": 264,
+    "MISSED_GATE": 60,
+    "HIT_GROUND": 14,
+    "OUT_OF_BOUNDS": 1,
+    "BACKWARDS": 1
+   },
+   "by_gate": {
+    "after last": 4,
+    "next gate 1": 8,
+    "next gate 2": 28,
+    "next gate 3": 19,
+    "next gate 4": 23,
+    "next gate 5": 187,
+    "next gate 6": 71
+   },
+   "speed_median": 18.709999084472656,
+   "speed_quartiles": [
+    13.6,
+    21.9
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 5": 117,
+    "HIT_GATE @ 6": 71,
+    "MISSED_GATE @ 5": 59,
+    "HIT_GATE @ 2": 28,
+    "HIT_GATE @ 4": 22,
+    "HIT_GATE @ 3": 18,
+    "HIT_GROUND @ 5": 9,
+    "HIT_GATE @ 1": 8
+   },
+   "success": 0.83,
+   "s_per_gate": 0.6094728112220764,
+   "avg_top_speed": 27.252023696899414
+  },
+  "random_hard_obstacles_on": {
+   "failures": 242,
+   "rate": 0.121,
+   "by_reason": {
+    "HIT_GATE": 118,
+    "HIT_CYLINDER": 72,
+    "HIT_BOX": 45,
+    "HIT_GROUND": 5,
+    "OUT_OF_BOUNDS": 1,
+    "MISSED_GATE": 1
+   },
+   "by_gate": {
+    "after last": 2,
+    "next gate 1": 10,
+    "next gate 10": 5,
+    "next gate 11": 8,
+    "next gate 12": 1,
+    "next gate 2": 41,
+    "next gate 3": 31,
+    "next gate 4": 35,
+    "next gate 5": 29,
+    "next gate 6": 23,
+    "next gate 7": 23,
+    "next gate 8": 19,
+    "next gate 9": 15
+   },
+   "speed_median": 16.520000457763672,
+   "speed_quartiles": [
+    13.6,
+    19.4
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 2": 24,
+    "HIT_GATE @ 3": 15,
+    "HIT_GATE @ 5": 13,
+    "HIT_GATE @ 4": 13,
+    "HIT_GATE @ 6": 13,
+    "HIT_GATE @ 8": 12,
+    "HIT_BOX @ 4": 12,
+    "HIT_CYLINDER @ 3": 11
+   },
+   "success": 0.879,
+   "s_per_gate": 0.8767544031143188,
+   "avg_top_speed": 23.288482666015625
+  },
+  "random_hard_obstacles_off": {
+   "failures": 960,
+   "rate": 0.48,
+   "by_reason": {
+    "HIT_GATE": 758,
+    "MISSED_GATE": 167,
+    "HIT_GROUND": 30,
+    "OUT_OF_BOUNDS": 5
+   },
+   "by_gate": {
+    "after last": 7,
+    "next gate 1": 93,
+    "next gate 10": 23,
+    "next gate 11": 7,
+    "next gate 12": 8,
+    "next gate 2": 215,
+    "next gate 3": 119,
+    "next gate 4": 143,
+    "next gate 5": 101,
+    "next gate 6": 95,
+    "next gate 7": 67,
+    "next gate 8": 44,
+    "next gate 9": 38
+   },
+   "speed_median": 20.049999237060547,
+   "speed_quartiles": [
+    16.1,
+    22.8
+   ],
+   "by_reason_gate": {
+    "HIT_GATE @ 2": 173,
+    "HIT_GATE @ 4": 112,
+    "HIT_GATE @ 1": 93,
+    "HIT_GATE @ 3": 90,
+    "HIT_GATE @ 5": 80,
+    "HIT_GATE @ 6": 73,
+    "HIT_GATE @ 7": 47,
+    "MISSED_GATE @ 2": 39
+   },
+   "success": 0.52,
+   "s_per_gate": 0.7557520866394043,
+   "avg_top_speed": 24.721426010131836
+  }
+ }
+}

@@ -52,135 +52,6 @@ other machines, see Machines) before starting GPU work; LOG.md in each worktree 
   under the new randomisation (76.6% vs 55.4%); not merged. Its physics commit 48ca5ab (`--phys`) is used by other branches.
 - Live flying with the owner's RC radio (Jumper T-Lite, ELRS/EdgeTX, acro) and learning from human flights (worktree `agent-a5e3a593097417757`).
 
-## HANDOFF: runs in flight (written 20 Dec 2026 ~21:30 AEDT, before a usage-limit pause)
-
-The owner's plan is a **teacher chain**. One teacher learns course types one after another on the laptops: power loop (p3d, done), then split-S (now), then gate pairs/decoys (proposed; ask the owner first). Each stage fine-tunes from the previous teacher, with a mix of all earlier course types so nothing is forgotten. The Studio distils the student from each finished teacher, always continuing from the latest student and never restarting. Don't train separate nets and merge their weights.
-
-**To pick up:**
-1. Run `pgrep -fl scripts/` here, and `ssh <host> pgrep -fl scripts/` on the M1 Max and M1 Pro.
-2. Read the LOG.md at the end of the worktree named below; it has exact commands, PIDs and results.
-
-The agent watchers die with the session, so check by hand when a run's PID has exited.
-
-**1. Student s2j: Studio, worktree `agent-a5aaf869be755e038`, branch commit 16d4d2e.**
-- PID 48166 (`scripts/distill.py --name s2j`). Started 20:44; training ends ~00:30.
-- `runs/s2j/after.sh` then evaluates best.pt (ETA ~01:30):
-  - on the pl3 sets: `results/pl3/*.pt`, family.pt, via `scripts/pl3_eval.py`, seeds 11/12;
-  - on two-gate, long, gen-2 and gaps;
-  - the loop rate per 100-iteration checkpoint.
-- Starts from `runs/s2i/remote/best.pt`, the best student so far. Teacher: `runs/teachers/p3d_ckpt_01200.pt`.
-- Mix: gen-2 + old 0.5, gaps 0.15, tilt 0.2, pl3 0.4. No gate pairs or decoys, because p3d never learned them.
-- s2i baseline: pl3 success 0%, loop 0%; control 13.7 / 11.5%. Other s2i numbers are in `results/s2h_s2i_compare.json`.
-- **Next:**
-  - compare s2j with s2i;
-  - if any loops are completed, make a real-time video with the student-view panel in a NEW folder, `media/student_powerloop/`;
-  - when the split-S teacher passes, continue from s2j's best with that teacher, adding split-S to the mix.
-
-**Update 21 Dec ~00:20: s2j finished (best.pt = iteration 500).**
-- Power loops completed 0% → 23–27% (pl3 and family sets, Studio, seeds 11/12). Video: `media/student_powerloop/power_loop_success.mp4`.
-- Two-gate, long, gen-2 and control held; gaps fell 3–5 points.
-- s2k started 00:21 (Studio PID 59071): from s2j last, p3d, gap_share 0.2, warm 0, lr 1.5e-4. Iteration 300 at ~01:55; ends ~03:30; `runs/s2k/after.sh` evaluates by ~04:30. If it is stopped for s2l, a STOPPED file in runs/s2k makes after.sh skip.
-- s2k was then asked to continue from s2j last.pt with p3d for another 600 iterations. When the split-S teacher passes, stop s2k after iteration ~300 and start s2l from s2k's latest with that teacher.
-
-**2. Split-S teachers sp1a/sp1b/sp1c: worktree `tilt2`, branch `tilt2`, element commit 1fdcf73, 389 tests pass.**
-- All fine-tune from `runs/p3d/ckpt_01200.pt`: 4096 envs, 1200 iterations, --save-every 100, pl3_shape + loop_shape on. Started 20:38; ETA 00:00–00:30.
-- Machines and shares:
-  - sp1a: M1 Max (`charles@Noahs-MacBook-Pro.local`), split 0.4, ramped over 300 iterations;
-  - sp1b: M1 Max, split 0.4 from the start;
-  - sp1c: M1 Pro (`charlesrollston@charless-MacBook-Pro.local`, project copy `~/drone-ai-remote/pl3`), split 0.6, ramped.
-- Seeds 61/62/63. A one-machine comparison is queued on the M1 Max and waits for sp1c's final checkpoint, which must be copied over from the M1 Pro by hand if the agent is gone.
-- Remote paths are in tilt2's LOG.md. Copy checkpoints back into `tilt2/runs/<name>/`.
-- Mix: old 0.5, gaps, tilt 0.2, same-gate loop 0.1, pl3 0.3, split.
-- Test set: `results/split/split.pt` (512 courses, seed 2030), run with `scripts/split_eval.py`. Baseline on the M1 Pro, seeds 11/12:
-  - p3d: 10.4 / 8.2% success;
-  - l1z: 1.4% success.
-- **Next:**
-  - on ONE machine (the M1 Max), compare the three runs plus l1z and p3d on the split set, the pl3 set, the same-gate loop set and `gen_suite`;
-  - pass rule:
-    - ordinary courses within 2 points of l1z;
-    - pl3 element rate ≥ ~88% (p3d is 92%);
-    - split-S good;
-  - videos with `scripts/split_media.py`, in a NEW folder, `media/split_s/`;
-  - send the winning checkpoint and its course mix to the student step (item 1).
-
-**Update 21 Dec ~01:30: split-S results (M1 Max, seeds 11/12).**
-- sp1c is best:
-  - split-S courses 78%, U→L element 97%;
-  - pl3 element 93/95%, same-gate loop 94%;
-  - old_hard 91.1/90.85 vs l1z 92.2/93.05, so 2.2 under on seed 12 and -1.65 on the two-seed mean; gen2 within.
-- Decision (main):
-  - give the student sp1c, or ckpt_01000/01100 if one passes strictly;
-  - s2l starts from s2k's latest;
-  - in parallel, consolidation sp1d from sp1c (low lr, more ordinary courses) becomes the strict-pass base of the chain.
-- 01:54: sp1c ckpt_01200 was sent to the student agent (ckpt_01000/01100 fail strictly). Consolidation runs started from it, 400 iterations, ETA 03:30–04:00:
-  - sp1d: M1 Max, old_share 0.65;
-  - sp1e: M1 Pro, same mix.
-- 01:57: s2l started on the Studio (PID 63092), from s2k ckpt_00300 with teacher sp1c. s2k was stopped at iteration 310 (STOPPED marker). Training ends ~05:10; `runs/s2l/after.sh` evaluates by ~07:00. No teacher switch mid-run.
-- ~04:30: **sp1e ckpt_00400 (tilt2/runs/sp1e/) passes the chain rule strictly and is the chain base.**
-  - old_hard 92.65/92.00 vs l1z 92.20/93.05; gen2 86.45/86.85; split-S 80/79%; pl3 element 96/97%; same-gate loop 94%.
-  - sp1d failed.
-  - a7f4 is preparing gate pairs on tilt2 (merge, baselines, sp2a command), with no launch until the owner says go.
-- ~05:00: the gate-pairs step is prepared on tilt2 (9fefb34, 391 tests pass), NOT launched.
-  - To launch after the owner's go: `runs/sp2a/cmd.sh` (M1 Max, pair/decoy 0.4) and `runs/sp2b/cmd.sh` (M1 Pro, 0.6), both from sp1e 400; then `runs/sp2c/cmd.sh` consolidates the better one.
-  - Baselines on the pairs set: sp1e 19%, l1ag 61%.
-- ~07:00: **s2l done (best = iteration 600).**
-  - split-S element 58/50% (from ~1%); split-S course 5.7/2.5%; pl3 element 24–29%; family 8–9%; older sets held; gaps 4–6 points under s2j; same-gate loop 0%.
-  - s2m was then asked: from s2l last with teacher sp1e 400, gap 0.25, loop 0.15, 600 iterations; plus video `media/student_split_s/`.
-- 06:15: s2m started on the Studio (from s2l last, teacher sp1e 400, gap 0.25, loop 0.15). Training ends ~09:15; after.sh evaluates by ~10:15. Video `media/student_split_s/split_s_success.mp4`.
-- ~10:15: **s2m done (best = iteration 400).**
-  - split-S element 58/63% (levelling off); pl3 element 26/36%; two-gate 32%.
-  - Gaps dropped again (24/46/43%).
-  - Same-gate loop 0%: the student never comes back round.
-  - Diagnostics asked for (loop video in `media/student_loop_diagnostic/`, gap failure breakdown). No s2n yet.
-- ~11:30: diagnostics (commit 4ed8b40):
-  - **Same-gate loop:** the student starts the loop and then abandons it. It is not perception: the counter is right 89% of the time. The loop is about 4% of training flights and longer than the 1 s horizon.
-  - **Gap drop:** the students fly about 0.45 m high and hit gates' top bars. The mix is dominated by elements that climb after a gate.
-  - **s2n approved:** from s2l last with teacher sp1e. Elements at most ~40% of courses, plus straight equal-height courses. loop_share 0.25, horizon 160, ×3 loss on loop legs. The no-pole gap course and the loop set go into checkpoint selection.
-  - **Lesson:** students in the chain drift toward the dominant manoeuvre's habits, so keep plain courses in the mix and check height.
-- 10:59: s2n started on the Studio (commit 45b2445, 404 tests). Elements on 37% of courses, level courses 16%, horizon 160, loop weight 3, --sel-extra. Training ends ~15:40; after.sh evaluates by ~17:15. At iteration 0: level no-pole 31%, drift +0.29 m, loop 0.
-- ~17:15: **s2n FAILED.**
-  - Height drift got worse (+0.37 to +0.61 m); level no-pole 13%; same-gate loop 2%; two-gate down to 26%.
-  - Ablation approved, both arms from s2l last with sp1e, 300 iterations, with height tracking:
-    - s2o (Studio): no same-gate loop;
-    - s2p (M1 Max, ~/drone-ai-remote/student): no elements at all.
-  - Note: s2j already drifted without same-gate loops.
-- 17:05: both arms started (commit 4d0aec1):
-  - s2o, Studio: ETA 18:35;
-  - s2p, M1 Max: ETA 19:20. `runs/s2p/sync.sh` copies results back to runs/s2p/remote/.
-  - `runs/s2o/after_both.sh` runs the joint drift comparison on the Studio, ETA ~20:15.
-- ~20:15: **drift cause confirmed: the same-gate loop** (commit 1a06041).
-  - Without it, s2o's height drift is +0.09 to +0.17 m; level no-pole 49%; gaps 40/67/64%, the best student so far; split-S 54%, pl3 31%.
-  - s2p, with no elements, is also level but forgets the elements.
-  - **s2o last is the student base.** Keep the same-gate loop out of student mixes until it has a cue (course-map input or gate marker, the owner's decision).
-  - s2q was asked: continue s2o with the same mix, 600 iterations, stop if drift > +0.2 m.
-- ~00:30, 22 Dec: **s2q best (iteration 500) is the best student and the student base.**
-  - split-S element 63/61%, pl3 element 32/31%, two-gate 31%, long 7.2%, gen-2 8%;
-  - gaps 48/70/66%, level no-pole 54%, height +0.10 to +0.13 m.
-  - s2r (low-lr polish, 400 iterations) was asked next.
-- 00:50: s2r started on the Studio (commit 2136917). Training ends ~02:50; evaluation by ~04:00. s2q stays the base unless s2r gains beyond noise.
-- ~04:00: **s2r best (iteration 300) is the student base** (commit 2fd82ef).
-  - Gaps 55/73/71% (paired gain of about 3.7 sigma over s2q); everything else within noise of s2q.
-  - The Studio is idle; the next steps wait for the owner (gate pairs go-ahead, loop-cue choice).
-- Gate pairs/decoys are not started; that waits for the owner's OK.
-- Split-S clips: tilt2 `media/split_s/`, copy with `cp -n`.
-
-**Earlier results awaiting the owner's decision** (nothing has been copied into `checkpoints/`; it needs the owner's OK):
-- l1z + replan 20: moving tier;
-- `agent-ae1c7d9cb278c47df/runs/l1ag/last.pt`: gate pairs, passes;
-- `tilt2/runs/p3d/ckpt_01200.pt`: three-gate power loop, passes, 92% element rate;
-- `runs/s2i/remote/best.pt`: best student.
-
-**Other open points:**
-- Owner to confirm that pl3 gate x+1 is flown backwards.
-- The `pixrl` worktree is an abandoned camera-only RL attempt; ask before deleting.
-- `site/` (portfolio) is not deployed and has placeholder contact details.
-
-**Rules:**
-- Copy new media into the main repo with `cp -n` only; never overwrite media.
-- Commit only when asked.
-- The student camera stays 96 px.
-- The M1 Max on Daniels-Macbook-2022 has been returned; don't use it.
-
 ## Branches and worktrees
 
 - `main`: the two-gate project, finished at "Final report; student plateau confirmed at 79%".
@@ -207,15 +78,10 @@ Do not delete or reset these worktrees without asking: several have runs going o
 | Mac Studio M4 Max, 64 GB (this one) | local | main training | this repo |
 | MacBook Pro M1 Pro, 16 GB, 16-core GPU | `charlesrollston@charless-MacBook-Pro.local` | videos, evaluations, one small PPO run | `~/drone-ai-remote/{gap,path}` |
 | MacBook Pro M1 Max, 64 GB, 32-core GPU (possibly someone else's laptop) | `charles@Noahs-MacBook-Pro.local` | one large run (student distillation) | `~/drone-ai-remote/student` |
-| MacBook Pro M1 Max, 64 GB (loaned; **returned to its owner 20 Dec 2026 ~12:20, no longer available**) | was `charlesrollston@Daniels-Macbook-2022.local` (192.168.0.47) | none | `~/drone-ai-remote` may still be on it (left as is) |
 | MacBook Pro 2015, Intel + AMD | `charlesrollston@Daniels-MacBook-Pro.local` | **not usable**: current PyTorch has no Intel-Mac builds | none |
 
 - Set up by `git archive <branch> -- . ':(exclude)*.mp4' ':(exclude)*.gif'` piped over ssh, with uv and CPython 3.12.11 copied from this Mac
   and a venv built from requirements.txt. Change nothing on those machines outside `~/drone-ai-remote`. Use `caffeinate -is` (laptops).
-- **Loaned M1 Max (`Daniels-Macbook-2022.local`):** runs there save a checkpoint every 100 iterations and keep them all, and a watcher
-  on the Studio copies new checkpoints, metrics and logs back every ~15–30 min (into the run's folder in the owning worktree), so any run
-  can resume on another machine if the laptop is taken back. Keep total use on it under ~1.5 GB (its disk had ~3 GB free); never fill it.
-  When it's returned, delete `~/drone-ai-remote` there only if the owner asks.
 - **Results are statistically, not bit-for-bit, equal across machines** (teacher_long, 512 long episodes, seed 11: 86.7% here, 86.5% on both M1s;
   different GPU generations round differently and one chaotic episode flips). Compare pilots on one machine only, and record the machine.
 - Speeds: an 8192-env PPO run takes ~10.8 s/iteration on the M1 Pro; s2e distillation ~28 s/iteration on the M1 Max.
@@ -480,36 +346,13 @@ through 48-step windows only (`--horizon 48` = 0.48 s), so it reliably uses abou
 3. **Evaluate against today's student** on the same seeds (≥2000 episodes, two-gate and long courses). Also test separately with the old
    frames blanked, to show whether the network really uses them. Record the memory used and the per-step inference time.
 
-### Next stage: non-vertical gates and 3D manoeuvres (owner's request, 19 Dec 2026)
+## Moving obstacles need a live route (19 Dec 2026)
 
-Every gate is still vertical (generator 2 varies height, heading and climbs/dives only). Add 3D elements **gradually**, after the
-current generator-2 runs (l1v/l1w) finish, and only once each step works:
-
-1. **Mildly tilted gates first:** gates tilted up to ~30° (pitch and roll), on a small share of courses, with the tilt range and share
-   raised by curriculum. Do not repeat t1a's mistake (branch `worktree-agent-ae212113065ec7e23`): it introduced steep tilts, horizontal
-   gates and loops all at once and got 29% on its tilted mix, 0% on chimney/dive/stairwell/loop, while untilted success fell 87% → 79%.
-   Reuse its geometry and pass-rule code where sound.
-2. **Power loop (owner's definition, 20 Dec 2026): three gates.** The drone flies through gate x; gate x+1 stands above x and offset
-   to one side, facing the opposite way, and is flown backwards near the top of the loop; gate x+2 stands beside x at the same height, on
-   the same side as the offset, and is flown in the same direction as x. The loop therefore drifts sideways by one gate spacing, like a
-   corkscrew. Both left- and right-hand (mirrored) versions, chosen at random. Spacings vary per element, from frames touching to about
-   2–5 m apart. (The earlier "same gate twice" loop, run t2m on branch `tilt2`, is a different element; its loop-reward
-   shaping may still be useful.)
-   The same-gate variant lists that gate twice in its sequence, so gate numbering, the counter and the flashing "next gate" LED must handle repeats.
-   The ae21 branch already has repeated-gate rules and loop-aware windows. Generator-2 gate numbers and LED glow (worktree
-   `agent-acc6de1fcc22e4bfa`) are per gate slot: a repeated gate needs per-visit numbering (e.g. "3/7"), and the glow must follow the
-   visit index, not the slot.
-3. **Split-S:** two gates stacked vertically, one directly above the other, facing opposite ways. The drone goes through the upper gate,
-   half-rolls inverted and pulls through a descending half-loop, turning around so the lower gate comes into view, then goes through
-   the lower gate in the opposite direction.
-4. Horizontal gates (dive or climb through) only after 1–3 work.
-
-Rules for every step:
-- Each element needs a refpath/feasibility check: the manoeuvre must be flyable within the drone's thrust and rate limits.
-- Add tests with independent expected values for the pass rule through tilted and inverted openings.
-- Keep a dedicated test set per element (tilted, power loop, split-S) with success, lap time and crash reasons.
-- Stop if success on ordinary random courses drops more than 2 points below the starting checkpoint.
-- Students: these manoeuvres point the camera at the sky or the ground. Check that the gate stays visible enough with the 45° camera.
+The route input (`route_obs`) and cross-track reward (`k_xt`) use the obstacle-aware route planned when the episode starts. On the
+moving-obstacle tier (`TrackCfg.move_share`) that route goes stale: policies with route input follow it into poles that have moved
+onto it (owner's course seed 45270: 0% for l1u/l1v/l1x/l1y, 88.5% for teacher_long, which has no route input). Moving-tier training
+and evaluation of route-input policies need the route re-planned in flight from current obstacle positions (never future positions
+or velocities). Not implemented as of 13:20; see LOG.md handoff notes of worktree agent-acc6de1fcc22e4bfa.
 
 ## Known problems (open)
 

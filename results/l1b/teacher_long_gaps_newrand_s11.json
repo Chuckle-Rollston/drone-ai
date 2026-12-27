@@ -1,0 +1,66 @@
+{
+ "checkpoint": "checkpoints/teacher_long.pt",
+ "seed": 11,
+ "difficulty": 1.0,
+ "phys": [
+  "latency_walk=0.004",
+  "latency_jitter=0.002",
+  "tw_range=3,10"
+ ],
+ "rows": {
+  "1.2": {
+   "width": "1.2",
+   "episodes": 2000,
+   "success": 0.632,
+   "crash": 0.362,
+   "cylinder_crash": 0.0365,
+   "lap": 4.56757116317749,
+   "s_per_gate": 0.7612618207931519,
+   "pairs_reached": 7613,
+   "fail_reasons": {
+    "1": 650,
+    "2": 73,
+    "4": 1,
+    "6": 12
+   },
+   "through": 0.003546565086037042,
+   "median_abs_offset": 2.3061776161193848
+  },
+  "2": {
+   "width": "2",
+   "episodes": 2000,
+   "success": 0.6185,
+   "crash": 0.3715,
+   "cylinder_crash": 0.0595,
+   "lap": 4.754365921020508,
+   "s_per_gate": 0.79239422082901,
+   "pairs_reached": 7427,
+   "fail_reasons": {
+    "1": 622,
+    "2": 119,
+    "4": 2,
+    "6": 20
+   },
+   "through": 0.00484717921098694,
+   "median_abs_offset": 2.63588285446167
+  },
+  "3": {
+   "width": "3",
+   "episodes": 2000,
+   "success": 0.615,
+   "crash": 0.377,
+   "cylinder_crash": 0.072,
+   "lap": 5.0456342697143555,
+   "s_per_gate": 0.8409389853477478,
+   "pairs_reached": 7441,
+   "fail_reasons": {
+    "1": 609,
+    "2": 144,
+    "4": 1,
+    "6": 16
+   },
+   "through": 0.008735385028893965,
+   "median_abs_offset": 3.0692076683044434
+  }
+ }
+}

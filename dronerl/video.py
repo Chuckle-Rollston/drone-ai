@@ -7,6 +7,11 @@ traj is a dict of CPU tensors for one episode sampled every DT seconds:
     title         optional str shown in the HUD
     cfg           optional CourseCfg (default CourseCfg())
     cam_uptilt    optional FPV camera tilt in degrees (default 20)
+    leds          optional bool: LED strips on the gates, the next gate flashing at 3 Hz (render.Renderer gate_glow)
+With cfg.numbers the gates carry their numbers (render.number_mask). A MovingTrackState course is drawn with every obstacle at
+its position at the frame's time, computed from its motion (track.motion_at), in the views and on the map.
+Decoy gates (TrackState.decoy_num, dronerl/companions.py) are drawn like real gates with the wrong number they show, in the
+views and on the map, and never flash; crossover partners are ordinary gates of the course and need nothing special.
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .course import CourseCfg
 from .mathutils import quat_rotate
-from .render import BOX_COLORS, CYL_COLORS, Renderer, fpv_camera_pose, gate_style
+from .render import BOX_COLORS, CYL_COLORS, LED_WARM, ORANGE, Renderer, fpv_camera_pose, gate_style
 
 DT = 0.01
 CHASE_DIST, CHASE_UP, CHASE_HFOV, FPV_HFOV = 2.3, 0.75, 75.0, 90.0
@@ -32,6 +37,28 @@ TEXT, MUTED, ACCENT = (240, 243, 247), (165, 175, 188), (255, 214, 64)
 PANEL = (16, 20, 27)
 _FIELDS = ("gate_pos", "gate_yaw", "cyl_xy", "cyl_r", "cyl_h", "cyl_on", "box_pos", "box_half", "box_yaw", "box_on")
 _LONG = ("n_gates", "gate_last")      # only long tracks have these
+_MOVE = ("cyl_c", "cyl_mv", "box_c", "box_mv", "box_cz", "box_zmv", "gate_c", "gate_mv")   # only moving courses have these
+_TILT = ("gate_pitch", "gate_roll")   # only courses with tilted or flat (dive) gates have these
+FLASH_HZ = 3.0
+
+
+def _moving(course):
+    return getattr(course, "cyl_mv", None) is not None and bool((course.cyl_mv[..., 2].abs().sum() + course.box_mv[..., 2].abs().sum()) > 0)
+
+
+def _bobbing(course):
+    return getattr(course, "box_zmv", None) is not None and bool(course.box_zmv[..., 0].abs().sum() > 0)
+
+
+def _sliding(course):
+    return getattr(course, "gate_mv", None) is not None and bool(course.gate_mv[..., :3].abs().sum() > 0)
+
+
+def _obstacles_at(course, t):
+    """Plan-view positions of the cylinders (T,C,2) and boxes (T,B,2) of course 0 at times t (T,)."""
+    from .track import motion_at
+    tt = t[:, None]
+    return motion_at(course.cyl_c[0][None], course.cyl_mv[0][None], tt)[0], motion_at(course.box_c[0][None], course.box_mv[0][None], tt)[0]
 
 
 def _smooth(x, sigma_s):
@@ -95,30 +122,44 @@ class _Map:
         for y in range(int(np.ceil(self.lo[1] / self.grid)) * self.grid, int(hi[1]) + 1, self.grid):
             dr.line([self.px(self.lo[0], y), self.px(hi[0], y)], fill=(48, 57, 69), width=1)
         rgb = lambda c: tuple(int(255 * v) for v in c)
+        self.course, self.moves = course, _moving(course)
+        mv_c = course.cyl_mv[0, :, :2].norm(dim=-1) > 0 if self.moves else torch.zeros(course.cyl_r.shape[1], dtype=torch.bool)
+        mv_b = course.box_mv[0, :, :2].norm(dim=-1) > 0 if self.moves else torch.zeros(course.box_yaw.shape[1], dtype=torch.bool)
+        self.mv_c, self.mv_b = mv_c, mv_b
+        if self.moves:                                # the track each moving obstacle slides along, faint
+            for c, m, on in ((course.cyl_c[0], course.cyl_mv[0], course.cyl_on[0]), (course.box_c[0], course.box_mv[0], course.box_on[0])):
+                for i in range(c.shape[0]):
+                    if on[i] and m[i, :2].norm() > 0:
+                        a, b = (c[i] - m[i, :2]).tolist(), (c[i] + m[i, :2]).tolist()
+                        dr.line([self.px(*a), self.px(*b)], fill=(90, 96, 110), width=3 * self.ss)
         for i in range(course.cyl_r.shape[1]):
-            if course.cyl_on[0, i]:
+            if course.cyl_on[0, i] and not mv_c[i]:
                 (x, y), r = course.cyl_xy[0, i].tolist(), float(course.cyl_r[0, i])
                 dr.ellipse([self.px(x - r, y + r), self.px(x + r, y - r)], fill=rgb(CYL_COLORS[i % 4]))
         for i in range(course.box_yaw.shape[1]):
-            if course.box_on[0, i]:
+            if course.box_on[0, i] and not mv_b[i]:
                 c, half = course.box_pos[0, i, :2], course.box_half[0, i, :2]
                 corners = [self._rot(c, course.box_yaw[0, i], sx * half[0], sy * half[1])
                            for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
                 dr.polygon([self.px(*p) for p in corners], fill=rgb(BOX_COLORS[i % 2]), outline=(150, 140, 130))
         u = self.unit
-        for i in range(n):
+        num = course.gate_num[0].long().tolist() if hasattr(course, "gate_num") else list(range(1, n + 1))
+        for i in range(len(num)):                     # the course's gates, then any decoys (drawn alike, with their number)
             c, yaw = course.gate_pos[0, i], course.gate_yaw[0, i]
-            col, symbol = gate_style(i, i == n - 1, getattr(cfg, "marks", False))
+            marked = getattr(cfg, "marks", False) or getattr(cfg, "numbers", False)
+            col, symbol = gate_style(i, i == n - 1, marked)
+            if getattr(cfg, "numbers", False):         # numbered gates are all orange (render.ORANGE)
+                col, symbol = ORANGE, "plain"
             # lifted a little when marked: indigo would vanish on the dark map
-            w2, col = cfg.gate_half + cfg.gate_border, rgb([0.25 + 0.75 * v for v in col] if getattr(cfg, "marks", False) else col)
+            w2, col = cfg.gate_half + cfg.gate_border, rgb([0.25 + 0.75 * v for v in col] if marked else col)
             a, b = self._rot(c, yaw, 0, w2 * u), self._rot(c, yaw, 0, -w2 * u)
             dr.line([self.px(*a), self.px(*b)], fill=col, width=5 * self.ss)
             tip = [self._rot(c, yaw, u * x, u * y) for x, y in ((1.3, 0), (0.6, 0.4), (0.6, -0.4))]
             dr.polygon([self.px(*p) for p in tip], fill=col)                        # required pass direction
             # number on the left of the gate; on a long track on the outside of the turn, away from the flight path
-            right = long and 0 < i < n - 1 and float(torch.sin(course.gate_yaw[0, i + 1] - course.gate_yaw[0, i - 1])) > 0
+            right = long and 0 < i < n - 1 and i < n and float(torch.sin(course.gate_yaw[0, i + 1] - course.gate_yaw[0, i - 1])) > 0
             at = self.px(*self._rot(c, yaw, 0, (w2 + 0.9) * u * (-1 if right else 1)))
-            dr.text(at, str(i + 1), fill=col, font=font, anchor="mm")
+            dr.text(at, str(num[i]), fill=col, font=font, anchor="mm")
             if symbol == "finish":                                                  # chequered line across the finish gate
                 for j in range(6):
                     q = [self._rot(c, yaw, 0, w2 * u * (1 - (j + e) / 3)) for e in (0, 1)]
@@ -143,9 +184,23 @@ class _Map:
     def px(self, x, y):
         return ((x - self.lo[0]) * self.k * self.ss, (self.hi_y - y) * self.k * self.ss)
 
-    def draw(self, i, xy, yaw):
+    def draw(self, i, xy, yaw, t=None):
+        """Map at sample i with the drone at xy, heading yaw; t: time in s, for moving obstacles."""
         img = self.base.copy()
         dr = ImageDraw.Draw(img)
+        if self.moves:
+            co = self.course
+            cxy, bxy = _obstacles_at(co, torch.tensor([float(t or 0.0)]))
+            for k in range(cxy.shape[1]):
+                if co.cyl_on[0, k] and self.mv_c[k]:
+                    (x, y), r = cxy[0, k].tolist(), float(co.cyl_r[0, k])
+                    dr.ellipse([self.px(x - r, y + r), self.px(x + r, y - r)], fill=tuple(int(255 * v) for v in CYL_COLORS[k % 4]),
+                               outline=(255, 255, 255), width=self.ss)
+            for k in range(bxy.shape[1]):
+                if co.box_on[0, k] and self.mv_b[k]:
+                    half = co.box_half[0, k, :2]
+                    corners = [self._rot(bxy[0, k], co.box_yaw[0, k], sx * half[0], sy * half[1]) for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+                    dr.polygon([self.px(*p) for p in corners], fill=tuple(int(255 * v) for v in BOX_COLORS[k % 2]), outline=(255, 255, 255))
         if i > 0:
             dr.line(self.trail[:i + 1], fill=ACCENT, width=2 * self.ss)
         c = torch.as_tensor(xy)
@@ -200,17 +255,25 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
     uptilt = float(traj.get("cam_uptilt", 20.0))
     pos, quat, vel, action = (traj[k].detach().float().cpu() for k in ("pos", "quat", "vel", "action"))
     gates = traj["gates_passed"].cpu()
-    course = SimpleNamespace(**{k: getattr(traj["course"], k).cpu() for k in _FIELDS + (_LONG if hasattr(traj["course"], "n_gates") else ())})
+    extra = (_LONG if hasattr(traj["course"], "n_gates") else ()) + (tuple(f for f in _MOVE if getattr(traj["course"], f, None) is not None)) \
+        + (_TILT if getattr(traj["course"], "gate_pitch", None) is not None else ())   # tilted / flat gates: without these they draw upright
+    course = SimpleNamespace(**{k: getattr(traj["course"], k).cpu() for k in _FIELDS + extra})
     n_gates = int(course.n_gates[0]) if hasattr(course, "n_gates") else 2
     if hasattr(course, "n_gates"):                    # every slot costs a ray test per pixel: drop the empty ones
         for kind in ("cyl", "box"):
             on = getattr(course, kind + "_on")[0]
             keep = torch.where(on)[0] if on.any() else torch.tensor([0])
-            for f in _FIELDS:
-                if f.startswith(kind):
+            for f in _FIELDS + _MOVE:
+                if f.startswith(kind) and hasattr(course, f):
                     setattr(course, f, getattr(course, f)[:, keep])
-        for f in ("gate_pos", "gate_yaw", "gate_last"):
-            setattr(course, f, getattr(course, f)[:, :n_gates])
+        cols = torch.arange(n_gates)
+        dn = getattr(traj["course"], "decoy_num", None)
+        if dn is not None and bool((dn[0] > 0).any()):    # decoys sit in columns past the padding: keep them, with their number
+            cols = torch.cat((cols, torch.where(dn[0].cpu() > 0)[0]))
+            course.gate_num = torch.cat(((torch.arange(n_gates) + 1).float(), dn[0].cpu()[cols[n_gates:]].float()))[None]
+        for f in ("gate_pos", "gate_yaw", "gate_last", "gate_pitch", "gate_roll", "gate_c", "gate_mv"):
+            if getattr(course, f, None) is not None:
+                setattr(course, f, getattr(course, f)[:, cols])
     T = pos.shape[0]
     cam, cam_q = chase_poses(pos, quat, vel)
     fpv, fpv_q = fpv_camera_pose(pos, quat, uptilt)
@@ -246,11 +309,26 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
     tmap = _Map(course, cfg, pos, px(456), height - 3 * m - fh - 4, ImageFont.load_default(px(17) * 2))
     batch = max(1, min(8, 16_000_000 // (width * height * ss * ss)))
     dev_course = SimpleNamespace(**{f: getattr(course, f).expand(batch, *getattr(course, f).shape[1:]).contiguous().to(device)
-                                    for f in vars(course)})
+                                    for f in vars(course) if f not in _MOVE + ("gate_num",)})
+    gnum = course.gate_num.expand(batch, -1).to(device) if hasattr(course, "gate_num") else None
+    moves, bobs, slides = _moving(course), _bobbing(course), _sliding(course)
+    leds = bool(traj.get("leds"))
+    G = course.gate_yaw.shape[1]
+
+    from .student import gate_ids
+    _ids = gate_ids(SimpleNamespace(gate_pos=course.gate_pos.cpu()))
 
     def shoot(r, a, b, with_drone, idx):
-        extra = (p[idx].to(device), q[idx].to(device)) if with_drone else ()
-        rgb, _ = r.render(dev_course, a[idx].to(device), b[idx].to(device), *extra)
+        extra = (p[idx].to(device), q[idx].to(device)) if with_drone else (None, None)
+        glow = None
+        if leds:                                      # the next gate flashes; the others glow dimly
+            nxt = gates[(s[idx] + 1e-3).long()]
+            on = torch.sin(2 * torch.pi * FLASH_HZ * s[idx] * DT) > -0.3
+            ids = _ids[0]                             # by physical gate, so a gate flown twice (power loop) flashes on either visit
+            nid = ids[nxt.clamp(max=G - 1)]
+            glow = torch.where((ids[None] == nid[:, None]) & (torch.arange(G)[None] < n_gates), torch.where(on, 1.0, 0.15)[:, None], 0.0).to(device)
+        rgb, _ = r.render(dev_course, a[idx].to(device), b[idx].to(device), *extra, gate_glow=glow, led_rgb=LED_WARM if leds else None,
+                          gate_num=None if gnum is None else gnum[:len(idx)])
         return rgb.cpu().numpy()
 
     title = traj.get("title")
@@ -262,6 +340,20 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
 
     for start in range(0, n, batch):
         idx = torch.arange(start, start + batch).clamp(max=n - 1)      # padded, so every batch has the same shape
+        if moves or bobs:
+            cxy, bxy = _obstacles_at(course, s[idx] * DT)
+            bz = course.box_pos[0, :, 2:].expand(len(idx), -1, -1)
+            if bobs:                                  # bobbing blocks (track.zmotion_at)
+                from .track import zmotion_at
+                z, _ = zmotion_at(course.box_cz[0][None], course.box_zmv[0][None], (s[idx] * DT)[:, None])
+                bz = torch.where(course.box_zmv[0, :, 0][None] != 0, z, bz[..., 0])[..., None]
+            dev_course.cyl_xy = cxy.contiguous().to(device)
+            dev_course.box_pos = torch.cat((bxy, bz), -1).contiguous().to(device)
+        if slides:                                    # sliding gates (track.gate_motion_at)
+            from .track import gate_motion_at
+            gp, _ = gate_motion_at(course.gate_c[0][None], course.gate_mv[0][None], (s[idx] * DT)[:, None])
+            gp = torch.where((course.gate_mv[0, :, :3] != 0).any(-1)[None, :, None], gp, course.gate_pos[0][None])
+            dev_course.gate_pos = gp.contiguous().to(device)
         chase_im, fpv_im = shoot(chase_r, *views[:2], True, idx), shoot(fpv_r, *views[2:], False, idx)
         for j in range(min(batch, n - start)):
             f = start + j
@@ -276,7 +368,7 @@ def _frames(traj, fps, slowmo, width, height, device=None, ui=1.0):
 
             mw, mh = tmap.size                                          # map, bottom right
             x0, y0 = width - m - mw, height - m - mh
-            img.paste(tmap.draw(t, p[f].tolist()[:2], yaw[f]), (x0, y0))
+            img.paste(tmap.draw(t, p[f].tolist()[:2], yaw[f], float(s[f]) * DT), (x0, y0))
             dr.rectangle([x0 - 2, y0 - 2, x0 + mw + 1, y0 + mh + 1], outline=PANEL, width=2)
             label(dr, x0, y0, f"TOP VIEW  ({tmap.grid} m grid)")
 

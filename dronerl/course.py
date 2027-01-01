@@ -17,7 +17,27 @@ crossing is seen exactly once, even when split over two steps. For the gate inde
     - crossing the next gate's plane + to - inside its opening, or
     - leaving completely (sphere clear of the frame depth) backwards through the opening of the gate that
       was just passed. This uses a plane further back than the pass plane, so jitter in a gate is harmless.
+* POWER LOOP (tracks with loops, TrackCfg.loop_share or a layout listing a gate twice in a row): when the next gate stands where
+  the gate just passed stands (the same gate, second visit), the drone has to go past the plane and loop up and over the top.
+  "Behind" then counts only beyond ``loop_overshoot``, and crossing the plane backwards anywhere lower than the top of the
+  frame (a turn round the side or underneath) is a miss (MISSED_GATE); backwards through the opening stays BACKWARDS. The second
+  pass is an ordinary pass. (Rule idea from branch worktree-agent-ae212113065ec7e23, there for gates within loop_dist.)
+* MOVING GATES (long tracks with sliding gates, TrackCfg.mg_share; MovingTrackState.gate_mv): every rule above is applied to the
+  path relative to the gate, p(t) - c(t), with the gate's centre c taken at the time of every path vertex (and every sweep sample
+  for frame contact). The crossing, the opening test and the frame contact therefore use the gate's position at the moment of the
+  crossing, as for a plane that moves with the gate (exact for the piecewise-linear relative path; the sinusoid bends by at most
+  a w^2 dt^2 / 8, ~5 um, within a 2 ms substep). Gates slide without turning, so the gate frame axes are unchanged.
 * After both gates are passed (next_gate == 2) only crashes are reported.
+
+Crossover mode (``cfg.wrong_gate``; tracks switch it on with gate pairs or decoys, dronerl/companions.py):
+* WRONG_GATE: crossing the plane of any gate other than the next one with the whole sphere inside its opening (the pass
+  geometry), in either direction, ends the flight as a miss with reason WRONG_GATE. A backwards crossing of the gate just
+  passed stays BACKWARDS; a gate standing where the next gate stands (a repeated gate) is never wrong.
+* Partner exemption: when the gate just passed is the next gate's partner (a crossover pair whose later gate is the very
+  next one, so the two stand side by side), the drone leaves the partner beside or beyond the next gate's plane and has to
+  loop back to it. For that gate only, crossing its plane outside the opening and being behind it are not misses; going
+  through it backwards still is, and RaceEnv bounds the loop with a per-gate time limit (EnvCfg.gate_time). Every other
+  gate keeps the rules above unchanged, so a drone that skirts past the true next gate still fails.
 
 At most one of passed / missed / crashed is set per env and step; crash beats pass beats miss.
 """
@@ -40,6 +60,7 @@ class Reason(IntEnum):
     OUT_OF_BOUNDS = 5   # crash: arena side walls / ceiling, or non-finite position
     MISSED_GATE = 6     # miss: went past the next gate outside its opening
     BACKWARDS = 7       # miss: went through a gate the wrong way
+    WRONG_GATE = 8      # miss (crossover mode): flew through a gate that is not the next one
 
 
 @dataclass
@@ -56,6 +77,14 @@ class CourseState:
     box_on: torch.Tensor     # (N,B) bool
     start_pos: torch.Tensor  # (N,3)
     start_yaw: torch.Tensor  # (N,)
+    gate_pitch: torch.Tensor = None   # (N,G) tilted gates (to_gate): pitch of the pass direction, rad, + = flown upwards. None = 0
+    gate_roll: torch.Tensor = None    # (N,G) ... and roll of the opening about the pass direction, rad. None = 0
+
+    def __post_init__(self):
+        if self.gate_pitch is None:
+            self.gate_pitch = torch.zeros_like(self.gate_yaw)
+        if self.gate_roll is None:
+            self.gate_roll = torch.zeros_like(self.gate_yaw)
 
 
 @dataclass
@@ -68,9 +97,12 @@ class CourseCfg:
     bounds_hi: tuple = (46.0, 8.0, 6.0)
     num_cyl: int = 4
     num_box: int = 2
+    numbers: bool = False        # renderer only: gate i shows the number i+1 on a sign and has rainbow colour i % 7 (render.number_mask)
     # miss rule
     miss_lateral: float = 3.0
     miss_overshoot: float = 2.0
+    loop_overshoot: float = 12.0 # power loops: "behind" counts only this far past the plane of a gate flown again (loop)
+    wrong_gate: bool = False     # crossover mode (module docstring): WRONG_GATE rule and the partner exemption
     # collision sweep: segments are subdivided so that a step of max_step_len is sampled at least this finely.
     # The deepest contact that can slip between samples is sweep_spacing^2 / (8 * drone_radius) = 0.3 mm.
     max_step_len: float = 0.30   # 30 m/s for 10 ms
@@ -86,6 +118,30 @@ class CourseCfg:
 
 def _any(x: torch.Tensor) -> torch.Tensor:
     return x.flatten(1).any(1)
+
+
+def to_gate(dx, dy, dz, cy, sy, cp=None, sp=None, cr=None, sr=None):
+    """World offset (dx, dy, dz) from a gate centre -> gate frame (X, Y, Z). The one convention for every user of tilted gates
+    (checks, observations, renderer): yaw y about world z, then pitch p about the gate's horizontal left axis, then roll r about
+    the pass direction. World axes of the gate frame:
+        x (pass direction) = (cos p cos y, cos p sin y, sin p)            p > 0: the gate is flown through climbing
+        y0 = (-sin y, cos y, 0),  z0 = (-sin p cos y, -sin p sin y, cos p)  (left and top edge before the roll)
+        y (left edge)     = cos r y0 + sin r z0,   z (top edge) = cos r z0 - sin r y0
+    cp..sr None (untilted courses): the yaw-only frame of the original code, with no extra operations."""
+    x, y = dx * cy + dy * sy, dy * cy - dx * sy
+    if cp is None:
+        return x, y, dz
+    x, z = x * cp + dz * sp, dz * cp - x * sp
+    return x, y * cr + z * sr, z * cr - y * sr
+
+
+def gate_axes(yaw, pitch, roll):
+    """World pass direction x, left edge y and top edge z (...,3) of gates (to_gate)."""
+    cy, sy, cp, sp, cr, sr = yaw.cos(), yaw.sin(), pitch.cos(), pitch.sin(), roll.cos(), roll.sin()
+    zero = torch.zeros_like(cy)
+    x = torch.stack((cp * cy, cp * sy, sp), -1)
+    y0, z0 = torch.stack((-sy, cy, zero), -1), torch.stack((-sp * cy, -sp * sy, cp), -1)
+    return x, cr[..., None] * y0 + sr[..., None] * z0, cr[..., None] * z0 - sr[..., None] * y0
 
 
 class Course:
@@ -204,7 +260,23 @@ class Course:
     # ------------------------------------------------------------------ checks
     def check(self, path: torch.Tensor, next_gate: torch.Tensor) -> dict[str, torch.Tensor]:
         """path (N,K>=2,3) consecutive positions, next_gate (N,) in {0,1,2}. See the module docstring for the rules."""
-        cfg, st, r = self.cfg, self.state, self.cfg.drone_radius
+        g, h, active, has_prev = next_gate.clamp(max=1), (next_gate - 1).clamp(min=0), next_gate < 2, next_gate == 1
+        wrong = None
+        if self.cfg.wrong_gate:
+            col = torch.arange(2, device=self.device).expand(len(next_gate), 2)
+            wrong = (col, col != next_gate[:, None], (col == h[:, None]) & has_prev[:, None])
+        return self._check(path, self.state, g, h, active, has_prev, wrong=wrong)
+
+    def _check(self, path, st, g, h, active, has_prev, motion=None, wrong=None, exempt=None, tilt=False, loops=False, gmotion=None):
+        """g, h: indices into st of the next gate and the one before it. active: gates remain. has_prev: h may be left backwards.
+        wrong (crossover mode): (idx (N,W) gates of st to test for WRONG_GATE, ok (N,W) which of them count, prev (N,W) which is
+        the gate just passed, whose backwards crossing is BACKWARDS instead). exempt (N,): partner exemption (module docstring).
+        motion: None (obstacles stand still), or tau (M,) -> plan-view centres of st's cylinders (N,M,C,2) and centres of its boxes
+        (N,M,B,3) at the times of the M sweep samples, tau running from 0 at path[:, 0] to 1 at path[:, -1].
+        gmotion: None (gates stand still), or tau (M,) -> centres of st's gates (N,M,G,3) at those times (MOVING GATES).
+        tilt: gates have pitch and roll (st.gate_pitch, st.gate_roll; to_gate). False: the yaw-only code, bit-identical to before.
+        loops: courses may list a gate twice in a row (power loop; POWER LOOP in the module docstring). False: code as before."""
+        cfg, r = self.cfg, self.cfg.drone_radius
         N, K, _ = path.shape
         inner, outer = cfg.gate_half, cfg.gate_half + cfg.gate_border
 
@@ -218,15 +290,22 @@ class Course:
 
         # ---- gate frames. |y|,|z| symmetry makes the 4 bars one square ring; this is its exact distance.
         cg, sg = torch.cos(st.gate_yaw), torch.sin(st.gate_yaw)
-        ring = self._ring_dist2(*self._to_gate(pts, st.gate_pos[:, None], cg[:, None], sg[:, None]))
+        trig = (cg, sg) + ((st.gate_pitch.cos(), st.gate_pitch.sin(), st.gate_roll.cos(), st.gate_roll.sin()) if tilt else ())
+        M = pts.shape[1]
+        gpos = st.gate_pos[:, None] if gmotion is None else gmotion(torch.arange(M, device=pts.device, dtype=pts.dtype) / (M - 1))
+        ring = self._ring_dist2(*self._to_gate(pts, gpos, *[c[:, None] for c in trig]))
         hit_gate = _any(ring <= r * r)
 
         # ---- obstacles and arena
-        rho = (pts[..., :2] - st.cyl_xy[:, None]).norm(dim=-1)
+        if motion is None:
+            cxy, bpos = st.cyl_xy[:, None], st.box_pos[:, None]
+        else:                                                                     # sample m lies at time m / (M - 1) of the step
+            cxy, bpos = motion(torch.arange(M, device=pts.device, dtype=pts.dtype) / (M - 1))
+        rho = (pts[..., :2] - cxy).norm(dim=-1)
         a = torch.relu(rho - st.cyl_r[:, None])
         b = torch.relu(pts[..., 2] - st.cyl_h[:, None])
         hit_cyl = _any((a * a + b * b <= r * r) & st.cyl_on[:, None])
-        rel = pts - st.box_pos[:, None]
+        rel = pts - bpos
         cb, sb = torch.cos(st.box_yaw)[:, None], torch.sin(st.box_yaw)[:, None]
         loc = torch.stack((rel[..., 0] * cb + rel[..., 1] * sb, rel[..., 1] * cb - rel[..., 0] * sb, rel[..., 2]), -1)
         q = torch.relu(loc.abs() - st.box_half[:, None])
@@ -237,19 +316,29 @@ class Course:
         oob = ~inside.flatten(1).all(1)
 
         # ---- gate logic on the exact segments, for the next gate (g) and the one before it (h)
-        g = next_gate.clamp(max=1)[:, None]
-        h = (next_gate - 1).clamp(min=0)[:, None]
-        idx = torch.cat((g, h), 1)
+        idx = torch.stack((g, h), 1)
         gp = st.gate_pos.gather(1, idx[..., None].expand(-1, -1, 3))
-        X, Y, Z = self._to_gate(path[:, :, None], gp[:, None], cg.gather(1, idx)[:, None], sg.gather(1, idx)[:, None])
-        active = next_gate < 2
+        tg = [c.gather(1, idx) for c in trig]
+        if gmotion is None:
+            gpk = gp[:, None]
+        else:                                   # the two gates' centres at the times of the path vertices (N,K,2,3)
+            gk = gmotion(torch.arange(K, device=path.device, dtype=path.dtype) / (K - 1))
+            gpk = gk.gather(2, idx[:, None, :, None].expand(-1, K, -1, 3))
+        X, Y, Z = self._to_gate(path[:, :, None], gpk, *[c[:, None] for c in tg])
 
         x0, x1 = X[:, :-1, 0], X[:, 1:, 0]
         up, down = (x0 < 0) & (x1 >= 0), (x0 >= 0) & (x1 < 0)
         yc, zc = self._at_plane(X[..., 0], Y[..., 0], Z[..., 0], 0.0)
         m = torch.maximum(yc.abs(), zc.abs())
         ev_pass = up & (m < inner - r)
-        ev_miss = up & ~ev_pass & (yc.abs() < cfg.miss_lateral)
+        if tilt:        # miss limits on the horizontal offset: sideways (y0 = y before the roll) and |sin pitch| x up the plane
+            sp0, cr0, sr0 = tg[3][:, None, 0], tg[4][:, None, 0], tg[5][:, None, 0]
+            y0, z0 = yc * cr0 - zc * sr0, zc * cr0 + yc * sr0
+            ev_miss = up & ~ev_pass & (y0.abs() < cfg.miss_lateral) & ((z0 * sp0).abs() < cfg.miss_lateral)
+        else:
+            ev_miss = up & ~ev_pass & (yc.abs() < cfg.miss_lateral)
+        if exempt is not None:
+            ev_miss = ev_miss & ~exempt[:, None]
         ev_back = down & (m < inner)
         ev = ev_pass | ev_miss | ev_back
         first = ev & (ev.cumsum(1) == 1)                                          # earliest event decides
@@ -261,21 +350,43 @@ class Course:
         off = -(cfg.gate_depth / 2 + r)
         yb, zb = self._at_plane(X[..., 1], Y[..., 1], Z[..., 1], off)
         back_out = (X[:, :-1, 1] >= off) & (X[:, 1:, 1] < off) & (torch.maximum(yb.abs(), zb.abs()) < inner)
-        backwards = (first & ev_back).any(1) | (back_out.any(1) & (next_gate == 1))
-        behind = (X[..., 0] > cfg.miss_overshoot).any(1)
+        backwards = (first & ev_back).any(1) | (back_out.any(1) & has_prev)
+        if tilt:        # behind the plane counts within miss_lateral (horizontally) of the gate, as for the crossing above
+            reach = (Y[..., 0].square() + Z[..., 0].square()) * tg[3][:, None, 0].square() < cfg.miss_lateral ** 2
+            behind = ((X[..., 0] > cfg.miss_overshoot) & reach).any(1)
+        else:
+            behind = (X[..., 0] > cfg.miss_overshoot).any(1)
+        if exempt is not None:
+            behind = behind & ~exempt
+        if loops:       # power loop: the next gate is the one just passed (same place); it is reached over the top
+            again = has_prev & ((gp[:, 0] - gp[:, 1]).abs().amax(-1) < 0.05)
+            far = (X[..., 0] > cfg.loop_overshoot).any(1)
+            side = (down & (zc < outer)).any(1)          # back across the plane lower than the top of the frame: not a loop
+            behind = torch.where(again, far | side, behind)
+
+        wrong_gate = torch.zeros_like(backwards)
+        if wrong is not None:
+            widx, wok, wprev = wrong
+            gw = st.gate_pos.gather(1, widx[..., None].expand(-1, -1, 3))
+            Xw, Yw, Zw = self._to_gate(path[:, :, None], gw[:, None], *[c.gather(1, widx)[:, None] for c in trig])
+            a0, a1 = Xw[:, :-1], Xw[:, 1:]
+            yw, zw = self._at_plane(Xw, Yw, Zw, 0.0)
+            inside = torch.maximum(yw.abs(), zw.abs()) < inner - r
+            ev = (((a0 < 0) & (a1 >= 0)) | ((a0 >= 0) & (a1 < 0) & ~wprev[:, None])) & inside & wok[:, None]
+            wrong_gate = ev.flatten(1).any(1) & active
 
         crashed = hit_gate | hit_cyl | hit_box | ground | oob
-        passed = passed & ~crashed
-        missed = (backwards | behind | (first & ev_miss).any(1)) & active & ~crashed & ~passed
-        reason = torch.where(missed, torch.where(backwards, 7, 6), 0)
+        passed = passed & ~crashed & ~wrong_gate
+        missed = (wrong_gate | ((backwards | behind | (first & ev_miss).any(1)) & ~passed)) & active & ~crashed
+        reason = torch.where(missed, torch.where(wrong_gate, 8, torch.where(backwards, 7, 6)), 0)
         for code, hit in ((5, oob), (4, ground), (3, hit_box), (2, hit_cyl), (1, hit_gate)):
             reason = torch.where(hit, code, reason)
         return dict(passed=passed, missed=missed, crashed=crashed, reason=reason)
 
     @staticmethod
-    def _to_gate(p, gate_pos, c, s):
-        dx, dy, dz = (p - gate_pos).unbind(-1)
-        return dx * c + dy * s, dy * c - dx * s, dz
+    def _to_gate(p, gate_pos, *trig):
+        """trig: cos yaw, sin yaw, then for tilted gates cos/sin pitch and cos/sin roll (to_gate)."""
+        return to_gate(*(p - gate_pos).unbind(-1), *trig)
 
     @staticmethod
     def _at_plane(X, Y, Z, x):
@@ -292,11 +403,19 @@ class Course:
         return dx * dx + oy * oy + oz * oz + hole * hole
 
     # ------------------------------------------------------------------ observation
-    def obstacle_obs(self, pos: torch.Tensor) -> torch.Tensor:
+    def goal(self):
+        """Number of gates on each course (N,)."""
+        return torch.full((self.num_envs,), 2, dtype=torch.long, device=self.device)
+
+    def window(self, next_gate) -> CourseState:
+        """The part of the course that the observation describes: here all of it."""
+        return self.state
+
+    def obstacle_obs(self, pos: torch.Tensor, st: CourseState | None = None) -> torch.Tensor:
         """(N,C+B,4), cylinders then boxes: world vector from pos to the closest surface point, then the signed
         distance from the point pos (the drone radius is NOT subtracted; negative inside). |vector| == |distance|.
         Cylinders have no bottom face (they stand on the ground). Off: vector (far,0,0), distance far."""
-        st, p = self.state, pos[:, None]
+        st, p = st or self.state, pos[:, None]
         # cylinders
         e = p[..., :2] - st.cyl_xy
         rho = e.norm(dim=-1)

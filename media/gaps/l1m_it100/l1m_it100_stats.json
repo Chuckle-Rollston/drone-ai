@@ -1,0 +1,212 @@
+{
+ "ckpt": "ckpt/l1m_it100.pt",
+ "it": 100,
+ "gap": {
+  "2_v0": {
+   "success": 0.8828125,
+   "crash": 0.1171875,
+   "cyl_crash": 0.0625,
+   "lap": 4.5349555015563965,
+   "pairs": 603,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 113
+   }
+  },
+  "2_v1": {
+   "success": 0.8984375,
+   "crash": 0.1015625,
+   "cyl_crash": 0.03125,
+   "lap": 4.450347423553467,
+   "pairs": 616,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 115
+   }
+  },
+  "2_v2": {
+   "success": 0.7578125,
+   "crash": 0.2421875,
+   "cyl_crash": 0.2109375,
+   "lap": 4.56804084777832,
+   "pairs": 577,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 97
+   }
+  },
+  "2_v3": {
+   "success": 0.90625,
+   "crash": 0.09375,
+   "cyl_crash": 0.078125,
+   "lap": 4.44318962097168,
+   "pairs": 614,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 116
+   }
+  },
+  "2_v4": {
+   "success": 0.90625,
+   "crash": 0.09375,
+   "cyl_crash": 0.0703125,
+   "lap": 4.589914321899414,
+   "pairs": 606,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 116
+   }
+  },
+  "2_v5": {
+   "success": 0.890625,
+   "crash": 0.109375,
+   "cyl_crash": 0.0390625,
+   "lap": 4.366841793060303,
+   "pairs": 595,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 114
+   }
+  },
+  "2_v6": {
+   "success": 0.734375,
+   "crash": 0.265625,
+   "cyl_crash": 0.2421875,
+   "lap": 4.471169948577881,
+   "pairs": 558,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 94
+   }
+  },
+  "2_v7": {
+   "success": 0.9453125,
+   "crash": 0.0546875,
+   "cyl_crash": 0.03125,
+   "lap": 4.44115686416626,
+   "pairs": 615,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 121
+   }
+  },
+  "1.2_v0": {
+   "success": 0.890625,
+   "crash": 0.109375,
+   "cyl_crash": 0.0625,
+   "lap": 4.312719345092773,
+   "pairs": 614,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 114
+   }
+  },
+  "1.2_v1": {
+   "success": 0.9375,
+   "crash": 0.0625,
+   "cyl_crash": 0.0078125,
+   "lap": 4.307833194732666,
+   "pairs": 626,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 120
+   }
+  },
+  "1.2_v2": {
+   "success": 0.9296875,
+   "crash": 0.0703125,
+   "cyl_crash": 0.0625,
+   "lap": 4.330756187438965,
+   "pairs": 616,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 119
+   }
+  },
+  "1.2_v3": {
+   "success": 0.984375,
+   "crash": 0.015625,
+   "cyl_crash": 0.0078125,
+   "lap": 4.289762020111084,
+   "pairs": 630,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 126
+   }
+  },
+  "1.2_v4": {
+   "success": 0.8984375,
+   "crash": 0.1015625,
+   "cyl_crash": 0.0703125,
+   "lap": 4.33478307723999,
+   "pairs": 606,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 115
+   }
+  },
+  "1.2_v5": {
+   "success": 0.96875,
+   "crash": 0.03125,
+   "cyl_crash": 0.0,
+   "lap": 4.200241565704346,
+   "pairs": 624,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 124
+   }
+  },
+  "1.2_v6": {
+   "success": 0.9296875,
+   "crash": 0.0703125,
+   "cyl_crash": 0.0625,
+   "lap": 4.241764545440674,
+   "pairs": 621,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 119
+   }
+  },
+  "1.2_v7": {
+   "success": 0.9765625,
+   "crash": 0.0234375,
+   "cyl_crash": 0.0,
+   "lap": 4.258240222930908,
+   "pairs": 630,
+   "through": 0.0,
+   "succ_through_hist": {
+    "0": 125
+   }
+  }
+ },
+ "videos": [
+  {
+   "file": "l1m_it100_gap2m_v0_around.mp4",
+   "width": "2",
+   "variant": 0,
+   "episode": 52,
+   "what": "0 of 5 pairs threaded, lap 4.50 s (typical success)"
+  },
+  {
+   "file": "l1m_it100_gap2m_v3_around.mp4",
+   "width": "2",
+   "variant": 3,
+   "episode": 96,
+   "what": "0 of 5 pairs threaded, lap 4.40 s (typical success)"
+  },
+  {
+   "file": "l1m_it100_gap1.2m_v0_around.mp4",
+   "width": "1.2",
+   "variant": 0,
+   "episode": 108,
+   "what": "0 of 5 pairs threaded, lap 4.26 s (typical success)"
+  },
+  {
+   "file": "l1m_it100_gap1.2m_v3_around.mp4",
+   "width": "1.2",
+   "variant": 3,
+   "episode": 118,
+   "what": "0 of 5 pairs threaded, lap 4.25 s (typical success)"
+  }
+ ]
+}

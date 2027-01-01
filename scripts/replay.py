@@ -5,9 +5,10 @@ import argparse, os, sys
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from dronerl.course import CourseState
-from dronerl.evaluate import evaluate
+from dronerl.courses import track_cfg
+from dronerl.evaluate import choose, evaluate, flight
 from dronerl.policies import load_policy
+from dronerl.track import TrackCfg
 from dronerl.video import write_gif, write_replay
 
 p = argparse.ArgumentParser()
@@ -20,8 +21,13 @@ p.add_argument("--seed", type=int, default=12345)
 p.add_argument("--slowmo", type=float, default=2.0)
 p.add_argument("--gif", action="store_true")
 p.add_argument("--device", default="mps")
+p.add_argument("--long", action="store_true", help="long courses of 3 to 12 gates instead of the two-gate course")
+p.add_argument("--gates", type=int, default=0, help="long courses with exactly this many gates")
+p.add_argument("--course", default=None, help="fly this course file (scripts/make_courses.py) in every episode")
+p.add_argument("--marks", action="store_true", help="long courses: rainbow gates with symbols; a course file decides for itself")
 a = p.parse_args()
-res, tr, env, ok, lap = evaluate(load_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed, record=True)
+res, tr, env, ok, lap = evaluate(load_policy(a.checkpoint, a.device), a.episodes, a.difficulty, a.device, a.seed, record=True,
+                             course_cfg=track_cfg(a.course) if a.course else TrackCfg(fixed_gates=a.gates, marks=a.marks) if a.long or a.gates else None)
 print(res)
 L = tr["live"].float()
 spd, act = tr["vel"].norm(dim=-1), tr["action"]
@@ -33,16 +39,10 @@ print(f"action change per step, mean {((da.mean(-1) * L[1:]).sum() / L[1:].sum()
 pos, live = tr["pos"], tr["live"]
 jump = (pos[1:] - pos[:-1]).norm(dim=-1) * L[1:]
 print(f"largest position jump per 10 ms {jump.max():.3f} m (= {jump.max() * 100:.1f} m/s)")
-idx = torch.where(ok if a.pick != "fail" else ~ok)[0]
-if a.out and len(idx):
-    order = idx[lap[idx].argsort()]
-    i = int(order[len(order) // 2] if a.pick == "median" else order[0])
-    T = int(live[:, i].sum())
-    st = env.course.state
-    course = CourseState(**{k: v[i:i + 1].cpu() for k, v in vars(st).items()})
-    traj = dict(course=course, cam_uptilt=env.cfg.cam_uptilt_deg, title=f"episode {i}, " + (f"lap {lap[i]:.2f} s" if ok[i] else "failed"),
-                **{k: tr[k][:T, i] for k in ("pos", "quat", "vel", "action", "gates_passed")})
+i = choose(lap / env.goal.cpu(), ok if a.pick != "fail" else ~ok, "median" if a.pick == "median" else "best")
+if a.out and i is not None:
+    traj = flight(tr, env, i, f"episode {i}, " + (f"lap {lap[i]:.2f} s" if ok[i] else "failed"))
     write_replay(traj, a.out + ".mp4", slowmo=a.slowmo)
     if a.gif:
         write_gif(traj, a.out + ".gif")
-    print("wrote", a.out, "episode", i, "steps", T)
+    print("wrote", a.out, "episode", i, "steps", len(traj["pos"]))

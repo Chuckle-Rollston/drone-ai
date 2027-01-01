@@ -1,0 +1,27 @@
+{
+ "two_gate": {
+  "roll": "a5f8fadee57c134a",
+  "gate_pos": "db08bb6e5001c282",
+  "gate_yaw": "8560fb200f51f110",
+  "rgb": "90cf78d92b369813",
+  "depth": "cf78906ab4b6ced9"
+ },
+ "long_old": {
+  "roll": "1cf3386030703996",
+  "gate_pos": "d2c45809643c36bb",
+  "gate_yaw": "244f05fd58808b8e",
+  "rgb": "89d82d107a196a1b",
+  "depth": "fad0ffd41ecd7974"
+ },
+ "gen2": {
+  "roll": "75bd5f60aca9181c",
+  "gate_pos": "5f5b588623910a18",
+  "gate_yaw": "9aa4cc05025195ca",
+  "rgb": "4612e9d7a9eb112d",
+  "depth": "803e878423af3912"
+ },
+ "l1z_policy": {
+  "roll": "5184fd85d2907d62",
+  "gates": 12602
+ }
+}

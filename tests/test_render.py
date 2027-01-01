@@ -243,6 +243,40 @@ def demo_traj():
                 title="Renderer demo (scripted path)")
 
 
+def test_stick_directions():
+    """Each stick as drawn against what the simulated drone does with that action."""
+    import numpy as np
+    from dronerl.mathutils import quat_rotate
+    from dronerl.physics import QuadSim
+    from dronerl.video import ACCENT, _sticks
+
+    def knobs(a):                                     # (left x, left y, right x, right y), up and right positive
+        im = np.asarray(_sticks(a, lambda v: v).convert("RGB")).astype(int)
+        hit, mid = np.abs(im - np.array(ACCENT)).sum(-1) < 40, im.shape[1] // 2
+        out = []
+        for half, cx in ((hit[:, :mid], 62), (hit[:, mid:], im.shape[1] - 62 - mid)):
+            y, x = np.nonzero(half)
+            out += [(x.mean() - cx) / 40, (im.shape[0] / 2 - y.mean()) / 40]
+        return np.array(out)
+
+    def fly(a):                                       # nose and left wing after 0.1 s, change of climb rate
+        sim = QuadSim(1, "cpu")
+        sim.reset(torch.ones(1, dtype=torch.bool), torch.tensor([[0.0, 0, 50]]), torch.zeros(1, 3), euler())
+        for _ in range(10):
+            sim.step(torch.tensor([a]))
+        axis = lambda *v: quat_rotate(sim.quat, torch.tensor([v]))[0]
+        return axis(1.0, 0, 0), axis(0, 1.0, 0), float(sim.vel[0, 2])
+
+    hover = float(QuadSim(1, "cpu").hover_action()[0])
+    near = lambda a, *want: np.abs(knobs(a) - np.array(want)).max() < 0.04
+    assert near((-1, 0, 0, 0), 0, -1, 0, 0) and near((1, 0, 0, 0), 0, 1, 0, 0)
+    assert near((-3, 2, 0, 0), 0, -1, 1, 0)                               # clamped like env.step does
+    assert fly((1.0, 0, 0, 0))[2] > 1 and fly((-1.0, 0, 0, 0))[2] < -0.3  # throttle up climbs
+    assert near((0, 0.5, 0, 0), 0, 0, 0.5, 0) and fly((hover, 0.5, 0, 0))[1][2] > 0.1      # roll stick right: left wing up
+    assert near((0, 0, 0.5, 0), 0, 0, 0, 0.5) and fly((hover, 0, 0.5, 0))[0][2] < -0.1     # pitch stick up: nose down
+    assert near((0, 0, 0, -0.5), 0.5, 0, 0, 0) and fly((hover, 0, 0, -0.5))[0][1] < -0.05  # yaw stick right: nose to the right
+
+
 def test_write_replay_and_gif(tmp_path):
     import imageio_ffmpeg
     from dronerl.video import write_gif, write_replay
@@ -290,3 +324,68 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_seven_segment_digits():
+    """Every digit lights exactly the bars of the usual seven-segment table (a top, b top right, c bottom right, d bottom,
+    e bottom left, f top left, g middle)."""
+    from dronerl.render import DIGIT_H, DIGIT_W, DIGIT_T, _seven_segment
+    table = ["abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg"]
+    H, W, T = DIGIT_H / 2, DIGIT_W / 2, DIGIT_T / 2
+    at = dict(a=(0, H - T), b=(W - T, H / 2), c=(W - T, -H / 2), d=(0, -H + T), e=(-W + T, -H / 2), f=(-W + T, H / 2), g=(0, 0))
+    u = torch.tensor([p[0] for p in at.values()])
+    w = torch.tensor([p[1] for p in at.values()])
+    for dgt, lit in enumerate(table):
+        got = _seven_segment(torch.full((7,), float(dgt)), u, w)
+        assert "".join(k for k, on in zip(at, got.tolist()) if on) == lit, dgt
+    assert not _seven_segment(torch.tensor([8.0]), torch.tensor([0.0]), torch.tensor([H / 2])).any()      # holes stay dark
+
+
+def test_numbered_sign_head_on():
+    """Head-on at 3 m: the middle bar of '8' is dark ink and that of '1' is the orange board; every frame is orange (no rainbow)."""
+    from dronerl.render import SIGN_HALF
+    cfg = CourseCfg(numbers=True)
+    r = Renderer(cfg, 129, 129, 60, "cpu")
+    c = stack([make_course(gate_pos=((8, 0, 2), (300, 0, -50)))] * 3)
+    pos = torch.tensor([[5.0 + CFG.gate_depth / 2, 0, 2 + CFG.gate_half + CFG.gate_border + SIGN_HALF]] * 3)   # level with the sign centre
+    rgb, _ = r.render(c, pos, euler().expand(3, 4), gate_num=torch.tensor([[8.0, 1], [1.0, 1], [4.0, 1]]))
+    ctr = rgb[:, 64, 64].int()
+    assert (ctr[0] < 40).all()                       # '8': dark middle bar
+    o = ctr[1]
+    assert o[0] > 150 and o[0] > o[1] + 50 > o[2] + 50, o.tolist()       # '1': no middle bar, orange board
+    f = 64.5 / math.tan(math.radians(30))
+    row = 64 + round((SIGN_HALF + CFG.gate_border / 2) / (3 - CFG.gate_depth / 2) * f)   # middle of the frame's top bar, below the sign
+    for k in range(3):                               # gates 8, 1 and 4: all the same orange at appearance level 0
+        px = rgb[k, row, 64].int()
+        assert px[0] > px[1] > px[2] and px[0] > 150, px.tolist()
+        assert (px - rgb[0, row, 64].int()).abs().max() <= 1
+
+
+def test_numbered_gates_are_orange_variants():
+    """Randomised numbered gates stay orange: hue within ORANGE_JITTER of orange (independent hue formula), and per-gate shades differ."""
+    from dronerl.render import ORANGE_HSV, ORANGE_JITTER
+    r = Renderer(CourseCfg(numbers=True), 8, 8, 90, "cpu")
+    r.randomize_appearance(torch.ones(2000, dtype=torch.bool), 1.0)
+    g = r.appearance["gate"].double()                                     # (N,7,3)
+    mx, mn = g.max(-1).values, g.min(-1).values
+    assert (g[..., 0] == mx).all()                                        # red channel largest: hue in the red-yellow sextant
+    hue = (g[..., 1] - g[..., 2]) / (mx - mn) / 6                         # hue for r max, g >= b
+    assert (g[..., 1] >= g[..., 2]).all()
+    assert (hue - ORANGE_HSV[0]).abs().max() <= ORANGE_JITTER[0] + 1e-4
+    assert (hue - ORANGE_HSV[0]).abs().max() > 0.8 * ORANGE_JITTER[0]     # the jitter is really used
+    assert g.std(1).mean() > 0.01                                         # gates of one episode differ slightly
+
+
+def test_led_glow_negative_means_no_leds():
+    """gate_glow < 0 draws exactly the frame without LEDs; >= 0 changes the frame; led_rgb sets the strip colour."""
+    r = Renderer(CourseCfg(numbers=True), 64, 64, 90, "cpu")
+    c = stack([make_course(gate_pos=((8, 0, 2), (300, 0, -50)))])
+    pos, q = torch.tensor([[4.0, 0, 2.0]]), euler()
+    plain, _ = r.render(c, pos, q)
+    off, _ = r.render(c, pos, q, gate_glow=torch.tensor([[-1.0, -1.0]]))
+    lit, _ = r.render(c, pos, q, gate_glow=torch.tensor([[1.0, -1.0]]))
+    white, _ = r.render(c, pos, q, gate_glow=torch.tensor([[1.0, -1.0]]), led_rgb=torch.tensor([1.0, 1.0, 1.0]))
+    assert torch.equal(plain, off)
+    assert (lit != plain).any(-1).sum() > 20
+    changed = (white != lit).any(-1)
+    assert changed.sum() > 20 and (white[changed].int().min(-1).values > 150).float().mean() > 0.8   # white strips

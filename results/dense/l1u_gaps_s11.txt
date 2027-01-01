@@ -1,0 +1,5 @@
+gap  1.2  success  99.5%  crash   0.5% (cylinders  0.3%)  lap  3.86 s  pairs reached  9972  through the gap 100.0%  median |offset| 0.07 m
+gap  1.5  success  99.7%  crash   0.3% (cylinders  0.1%)  lap  3.86 s  pairs reached  9986  through the gap 100.0%  median |offset| 0.07 m
+gap    2  success  99.8%  crash   0.2% (cylinders  0.0%)  lap  3.85 s  pairs reached  9988  through the gap 100.0%  median |offset| 0.07 m
+gap    3  success  99.7%  crash   0.3% (cylinders  0.0%)  lap  3.83 s  pairs reached  9991  through the gap 100.0%  median |offset| 0.07 m
+gap none  success  77.4%  crash  18.6% (cylinders  0.0%)  lap  3.65 s  pairs reached  9256  through the gap  99.8%  median |offset| 0.34 m  (control: no obstacles, 'through' = within a 2 m gap)

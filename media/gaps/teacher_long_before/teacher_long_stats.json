@@ -1,0 +1,161 @@
+{
+ "ckpt": "checkpoints/teacher_long.pt",
+ "it": 2500,
+ "gap": {
+  "1.2_v0": {
+   "success": 0.97265625,
+   "crash": 0.02734375,
+   "cyl_crash": 0.00390625,
+   "pairs": 1263,
+   "through": 0.0,
+   "lap": 4.552369594573975,
+   "succ_through_hist": {
+    "0": 249
+   },
+   "videos": [
+    {
+     "file": "teacher_long_gap1.2m_around.mp4",
+     "episode": 243,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.509999752044678
+    }
+   ]
+  },
+  "1.2_all": {
+   "success": 0.9609375,
+   "crash": 0.0390625,
+   "cyl_crash": 0.0,
+   "pairs": 1251,
+   "through": 0.0,
+   "lap": 4.498414516448975,
+   "succ_through_hist": {
+    "0": 246
+   }
+  },
+  "1.5_v0": {
+   "success": 0.97265625,
+   "crash": 0.02734375,
+   "cyl_crash": 0.00390625,
+   "pairs": 1263,
+   "through": 0.0,
+   "lap": 4.601807594299316,
+   "succ_through_hist": {
+    "0": 249
+   },
+   "videos": [
+    {
+     "file": "teacher_long_gap1.5m_around.mp4",
+     "episode": 7,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.569999694824219
+    }
+   ]
+  },
+  "1.5_all": {
+   "success": 0.97265625,
+   "crash": 0.02734375,
+   "cyl_crash": 0.0,
+   "pairs": 1259,
+   "through": 0.0,
+   "lap": 4.559919357299805,
+   "succ_through_hist": {
+    "0": 249
+   }
+  },
+  "2_v0": {
+   "success": 0.98046875,
+   "crash": 0.01953125,
+   "cyl_crash": 0.0,
+   "pairs": 1265,
+   "through": 0.0,
+   "lap": 4.700676918029785,
+   "succ_through_hist": {
+    "0": 251
+   },
+   "videos": [
+    {
+     "file": "teacher_long_gap2m_around.mp4",
+     "episode": 163,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.699999809265137
+    }
+   ]
+  },
+  "2_all": {
+   "success": 0.98046875,
+   "crash": 0.01953125,
+   "cyl_crash": 0.00390625,
+   "pairs": 1266,
+   "through": 0.0,
+   "lap": 4.652111053466797,
+   "succ_through_hist": {
+    "0": 251
+   }
+  },
+  "3_v0": {
+   "success": 0.95703125,
+   "crash": 0.04296875,
+   "cyl_crash": 0.0078125,
+   "pairs": 1249,
+   "through": 0.0,
+   "lap": 4.927673816680908,
+   "succ_through_hist": {
+    "0": 245
+   },
+   "videos": [
+    {
+     "file": "teacher_long_gap3m_around.mp4",
+     "episode": 176,
+     "kind": "median",
+     "through": 0,
+     "of": 5,
+     "lap": 4.940000057220459
+    }
+   ]
+  },
+  "3_all": {
+   "success": 0.96484375,
+   "crash": 0.03515625,
+   "cyl_crash": 0.0078125,
+   "pairs": 1258,
+   "through": 0.0,
+   "lap": 4.864453315734863,
+   "succ_through_hist": {
+    "0": 247
+   }
+  }
+ },
+ "long": {
+  "24": {
+   "success": 0.59,
+   "crash": 0.4,
+   "pairs": 1352,
+   "through": 0.0029585798816568047,
+   "lap": 21.982372283935547,
+   "videos": [
+    {
+     "file": "teacher_long_24gates_hard_seed12345_ep17.mp4",
+     "episode": 17,
+     "kind": "median",
+     "through": 0,
+     "of": 10,
+     "lap": 21.81999969482422
+    },
+    {
+     "file": "teacher_long_24gates_hard_seed12345_ep89_most_threading.mp4",
+     "episode": 89,
+     "kind": "mostthreading",
+     "through": 2,
+     "of": 14,
+     "lap": 21.899999618530273
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,4 @@
+# Live flying with a radio (scripts/fly.py, scripts/calibrate_radio.py), on top of requirements.txt.
+# PySDL2: CC0 (public domain). pysdl2-dll: SDL2 binaries, zlib licence (the wheel also carries SDL2_mixer/ttf/image codecs; only SDL2 is used).
+pysdl2==0.9.17
+pysdl2-dll==2.32.10

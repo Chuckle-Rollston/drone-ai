@@ -18,6 +18,53 @@ The requested 100-episode evaluation (seed 1) gives 98 / 98 / 82% for the three.
 - **Lap time** is from the start to gate 2, over successful episodes. Top speeds reach 29 m/s.
 - **Videos:** `media/teacher_best.mp4`, `media/student_best.mp4` (also `.gif`), `media/student_median.mp4`, `media/student_fail.mp4`.
 
+## Long courses (3 or more gates)
+Branch `long-courses`. Random courses of 3–12 gates, turns of 10–70°, gates 1.2–4 m high, about three obstacles per leg, full randomisation.
+The policy sees the next two gates and the obstacles of the current and next leg in the original observation format, so every
+two-gate checkpoint runs on these courses unchanged.
+
+`checkpoints/teacher_long.pt` is `teacher_vision.pt` fine-tuned for 2,500 PPO iterations (run l1a, about 2.3 h). Without that fine-tune, `teacher_vision.pt` manages 2%.
+
+| Courses (full difficulty) | Success | Gates passed | Time per gate | Episodes |
+|---|---|---|---|---|
+| random 3–12 gates | **86.9%** | 98.1% | 0.88 s | 4,000 (seeds 11, 12) |
+| 3 gates | 94–98% | | | (part of the above) |
+| 6 gates | 91% | | | |
+| 12 gates | 75–79% | | | |
+| exactly 12 gates | 79.7% | 98.1% | 0.90 s | 1,000 |
+| exactly 12 gates, no obstacles or randomisation | 100% | | | 1,000 |
+| exactly 24 gates (twice the training maximum) | 60.5% | 97.9% | 0.93 s | 1,000 |
+
+Failures are crashes, mostly into gate frames; there are no timeouts. Success falls with length roughly as the per-gate pass rate to the power of the number of gates.
+On 24-gate courses the easier setting scores lower (55.7%). To fit that many gates in the arena, the generator forces 70° turns everywhere, and without obstacles the drone flies faster (0.71 s per gate).
+Videos: `media/3plus_gates/`.
+
+On seven hand-designed courses (`media/courses/`, 500 episodes each): sprint (8 gates) 93%, hairpins (14) 90%, zigzag (12) 86%, slalom (10) 82%, stairs (9) 79%, spiral (18) 77%, oval (14) 69%.
+
+## Shortest path through obstacles (runs l1d-l1p)
+`teacher_long` never flies between two obstacles, even through a 3 m gap: 0.2% of gap pairs on random courses, and 0% on the gap
+test courses. It flies 14.6% further than the obstacle-aware shortest route (`dronerl/refpath.py`: a visibility graph over inflated
+obstacles, tested against a grid Dijkstra). The cause is a learned habit, not a missing input. Started on the route just before a
+pair, the policy goes through 100% of the time. From normal starts the decision is made 2-6 m before the previous gate, and it always
+chooses to go round. Reward shaping (a cross-track term), mid-route starts, a route input alone and human demo starts (11 flights on
+one course) did not change that.
+
+What worked: a route input grafted onto `teacher_long` (zero-initialised, opt-in `route_obs`), plus behaviour cloning on visited states
+toward a scripted route tracker (`dronerl/tracker.py`, `--bc-tracker`, weight 3 fading out over 600 iterations, run l1k). That was
+followed by 1,500 iterations of plain RL (l1o). Results are 2,000 episodes at seeds 11 and 12, full difficulty (`results/shortest_path/`):
+
+| | teacher_long | l1o (best) |
+|---|---|---|
+| success, random 3-12 gates | 87.7 / 86.0% | 79.9 / 79.8% |
+| time per gate | 0.88 s | 0.89 s |
+| flown length / shortest route | 1.146 | 1.027 |
+| gap pairs flown through | 0.2% | 81% (89% of gaps under 1.5 m, 65% over 6 m) |
+| gap test, 1.2-3 m: through, success, lap | 0%, ~97%, 4.5-4.9 s | 100%, 98.7-99.8%, 4.2-4.3 s |
+| 24 gates | 60.5% | 44.9% |
+
+The new policy takes the shortest route at the same speed, but hits obstacles more often (319 against 121 obstacle crashes per 2,000).
+It is not yet a replacement for `teacher_long`. Videos are in `media/shortest_path/`.
+
 ## What works
 - **Full pipeline on the Mac:** physics, course, camera, learner, evaluation and replay all run on the M4 Max GPU. The teacher trains at about 270,000 steps per second (125,000 with the obstacle encoder). Memory stayed below about 18 GB.
 - **Teacher robustness:** success stays above 90% with 50 ms latency, 50 ms motor lag, 15% extra mass, 15% more or less thrust, or 30% weaker rate control.

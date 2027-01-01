@@ -1,0 +1,230 @@
+{
+ "ckpt": "ckpt/l1k_it300.pt",
+ "it": 300,
+ "gap": {
+  "2_v0": {
+   "success": 0.984375,
+   "crash": 0.015625,
+   "cyl_crash": 0.0,
+   "lap": 7.256349086761475,
+   "pairs": 639,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 126
+   }
+  },
+  "2_v1": {
+   "success": 0.9765625,
+   "crash": 0.0234375,
+   "cyl_crash": 0.0,
+   "lap": 7.682319641113281,
+   "pairs": 640,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 125
+   }
+  },
+  "2_v2": {
+   "success": 0.96875,
+   "crash": 0.03125,
+   "cyl_crash": 0.0078125,
+   "lap": 7.28064489364624,
+   "pairs": 637,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 124
+   }
+  },
+  "2_v3": {
+   "success": 1.0,
+   "crash": 0.0,
+   "cyl_crash": 0.0,
+   "lap": 7.640624523162842,
+   "pairs": 640,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 128
+   }
+  },
+  "2_v4": {
+   "success": 0.9921875,
+   "crash": 0.0078125,
+   "cyl_crash": 0.0,
+   "lap": 7.244566917419434,
+   "pairs": 640,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 127
+   }
+  },
+  "2_v5": {
+   "success": 0.9921875,
+   "crash": 0.0078125,
+   "cyl_crash": 0.0,
+   "lap": 7.312204360961914,
+   "pairs": 640,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 127
+   }
+  },
+  "2_v6": {
+   "success": 0.953125,
+   "crash": 0.046875,
+   "cyl_crash": 0.0078125,
+   "lap": 7.028360366821289,
+   "pairs": 635,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 122
+   }
+  },
+  "2_v7": {
+   "success": 0.984375,
+   "crash": 0.015625,
+   "cyl_crash": 0.0,
+   "lap": 7.2348408699035645,
+   "pairs": 640,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 126
+   }
+  },
+  "1.2_v0": {
+   "success": 0.84375,
+   "crash": 0.15625,
+   "cyl_crash": 0.1484375,
+   "lap": 7.300369739532471,
+   "pairs": 558,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 108
+   }
+  },
+  "1.2_v1": {
+   "success": 0.8046875,
+   "crash": 0.1953125,
+   "cyl_crash": 0.1796875,
+   "lap": 7.708932399749756,
+   "pairs": 587,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 103
+   }
+  },
+  "1.2_v2": {
+   "success": 0.6875,
+   "crash": 0.3125,
+   "cyl_crash": 0.3046875,
+   "lap": 7.333181858062744,
+   "pairs": 465,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 88
+   }
+  },
+  "1.2_v3": {
+   "success": 0.8984375,
+   "crash": 0.1015625,
+   "cyl_crash": 0.09375,
+   "lap": 7.677217483520508,
+   "pairs": 593,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 115
+   }
+  },
+  "1.2_v4": {
+   "success": 0.9453125,
+   "crash": 0.0546875,
+   "cyl_crash": 0.046875,
+   "lap": 7.27892541885376,
+   "pairs": 620,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 121
+   }
+  },
+  "1.2_v5": {
+   "success": 0.6796875,
+   "crash": 0.3203125,
+   "cyl_crash": 0.3203125,
+   "lap": 7.337585926055908,
+   "pairs": 458,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 87
+   }
+  },
+  "1.2_v6": {
+   "success": 0.75,
+   "crash": 0.25,
+   "cyl_crash": 0.2109375,
+   "lap": 7.0595831871032715,
+   "pairs": 575,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 96
+   }
+  },
+  "1.2_v7": {
+   "success": 0.9453125,
+   "crash": 0.0546875,
+   "cyl_crash": 0.0390625,
+   "lap": 7.265868186950684,
+   "pairs": 625,
+   "through": 1.0,
+   "succ_through_hist": {
+    "5": 121
+   }
+  }
+ },
+ "videos": [
+  {
+   "file": "l1k_it300_gap2m_v0_through.mp4",
+   "width": "2",
+   "variant": 0,
+   "episode": 39,
+   "what": "5 of 5 pairs threaded, lap 7.26 s (typical success)"
+  },
+  {
+   "file": "l1k_it300_gap1.2m_v0_through.mp4",
+   "width": "1.2",
+   "variant": 0,
+   "episode": 68,
+   "what": "5 of 5 pairs threaded, lap 7.30 s (typical success)"
+  },
+  {
+   "file": "l1k_it300_24gates_hard_seed12345_ep17_crash.mp4",
+   "episode": 17,
+   "what": "hit cylinder after 5.80 s, 4 of 24 gates; 2 of 4 flanking pairs reached threaded"
+  }
+ ],
+ "long24": {
+  "success": 0.0,
+  "episode": 17,
+  "what": "hit cylinder after 5.80 s, 4 of 24 gates; 2 of 4 flanking pairs reached threaded",
+  "pairs": [
+   [
+    3,
+    3.82,
+    true
+   ],
+   [
+    2,
+    3.66,
+    false
+   ],
+   [
+    2,
+    6.68,
+    false
+   ],
+   [
+    3,
+    3.0,
+    true
+   ]
+  ]
+ }
+}
